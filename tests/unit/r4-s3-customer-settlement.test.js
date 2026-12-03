@@ -817,3 +817,190 @@ describe("Release 4 Slice 3: Customer Settlement Backend", () => {
     expect(elapsed).toBeLessThan(100);
   });
 });
+
+// ── Settlement redesign: additive reply fields and fresh running charges ─────────────
+// The harness' findAll only understands Op.in; refreshAccruals passes a plain id list.
+const withPlainListWhere = ({ models, state }) => {
+  const original = models.Invoice.findAll;
+  models.Invoice.findAll = vi.fn(async (opts = {}) => {
+    const ids = opts.where?.invoice_id;
+    if (Array.isArray(ids)) {
+      return ids
+        .map((id) => state.invoices.get(Number(id)))
+        .filter(Boolean)
+        .map((inv) => {
+          inv.InvoiceLines = [...state.lines.values()].filter((l) => Number(l.invoice_id) === Number(inv.invoice_id));
+          return inv;
+        });
+    }
+    return original(opts);
+  });
+  return { models, state };
+};
+
+const seedWithStrangers = () => {
+  const seed = build3BillSeed();
+  // Another customer's open bill and this customer's completed bill: neither may be touched.
+  seed.customers.push({ ...seed.customers[0], customer_id: 2, first_name: "Other" });
+  seed.invoices.push(
+    { ...seed.invoices[0], invoice_id: 201, customer_id: 2, accrued_charges: 0 },
+    { ...seed.invoices[0], invoice_id: 104, status: "Completed", accrued_charges: 0 },
+  );
+  seed.lines.push(
+    { ...seed.lines[0], line_id: 21, invoice_id: 201 },
+    { ...seed.lines[0], line_id: 22, invoice_id: 104 },
+  );
+  return seed;
+};
+
+describe("Settlement redesign: bill lines, open-bill fields, fresh charges", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-11-25T12:00:00+05:30"));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("preview bills list every rental line with what comes back, and save returns the same lines", async () => {
+    const { models } = createStatefulHarness(build3BillSeed());
+    const payload = { returns: [{ equipment_id: 10, qty: 20, damaged_qty: 2 }], split_rule: "oldest_first" };
+    const preview = await previewSettlement(models, 1, payload);
+
+    const b101 = preview.bills.find((b) => b.invoice_id === 101);
+    const b102 = preview.bills.find((b) => b.invoice_id === 102);
+    const b103 = preview.bills.find((b) => b.invoice_id === 103);
+    expect(b101.lines).toEqual([
+      expect.objectContaining({
+        line_id: 1,
+        equipment_id: 10,
+        equipment_name: "Scaffolding Frame",
+        is_bulk_item: true,
+        borrow_quantity: 15,
+        expected_return_date: "2026-11-20",
+        out_before: 15,
+        returned_qty: 15,
+        damaged_qty: 2,
+        out_after: 0,
+        late_fee: 7500,
+      }),
+    ]);
+    // Bill 103 has two lines; only one gets units back, but both are listed.
+    expect(b103.lines.map((l) => [l.line_id, l.out_before, l.returned_qty, l.out_after])).toEqual([
+      [3, 10, 5, 5],
+      [4, 1, 0, 1],
+    ]);
+    expect(b103.lines[1]).toMatchObject({ serial_number: "MIX-001", is_bulk_item: false, late_fee: 0 });
+    // A bill with nothing returned still lists its lines.
+    expect(b102.lines).toHaveLength(1);
+    expect(b102.lines[0]).toMatchObject({ out_before: 15, returned_qty: 0, out_after: 15 });
+    // The old field is unchanged: only the lines that get units back.
+    expect(b103.changes.lines.map((l) => l.line_id)).toEqual([3]);
+    // Per bill, lines agree with the bill's own counts.
+    for (const b of preview.bills) {
+      expect(b.lines.reduce((s, l) => s + l.out_before, 0)).toBe(b.before.machines_out_count);
+      expect(b.lines.reduce((s, l) => s + l.out_after, 0)).toBe(b.after.machines_out_count);
+      expect(b.lines.reduce((s, l) => s + l.returned_qty, 0)).toBe(b.changes.returned_qty);
+    }
+
+    const saved = await saveSettlement(models, 1, { ...payload, preview_version: preview.preview_version }, 1);
+    expect(saved.preview_version).toBe(preview.preview_version);
+    expect(saved.bills.map((b) => b.lines)).toEqual(preview.bills.map((b) => b.lines));
+  });
+
+  it("open bills give each machine is_bulk_item and its earliest due date still out", async () => {
+    const row = {
+      invoice_id: 7,
+      issued_date: "2026-11-20T09:00:00Z",
+      status: "Active",
+      billed_total_amount: 1000,
+      accrued_charges: 0,
+      discount_amount: 0,
+      transport_fee: 0,
+      id_card_status: 0,
+      borrowed_on_behalf_of_customer_id: null,
+      live_total: 1000,
+      amount_paid: 0,
+      owed: 1000,
+    };
+    const line = (o) => ({
+      invoice_id: 7,
+      borrow_quantity: 2,
+      good_returned_qty: 0,
+      defective_returned_qty: 0,
+      line_status: "Active",
+      locked_extra_daily_rate: 50,
+      units_out: 2,
+      equipment_name: "Jack",
+      is_bulk_item: 1,
+      ...o,
+    });
+    const models = {
+      sequelize: {
+        query: vi
+          .fn()
+          .mockResolvedValueOnce([{ total: 1 }])
+          .mockResolvedValueOnce([row])
+          .mockResolvedValueOnce([
+            // already back, earliest date: must not win over a line still out
+            line({ line_id: 1, equipment_id: 5, expected_return_date: "2026-11-01", good_returned_qty: 2, units_out: 0, line_status: "Returned" }),
+            line({ line_id: 2, equipment_id: 5, expected_return_date: "2026-11-30" }),
+            line({ line_id: 3, equipment_id: 5, expected_return_date: "2026-11-22" }),
+            line({ line_id: 4, equipment_id: 9, expected_return_date: "2026-11-24", is_bulk_item: 0 }),
+          ]),
+      },
+    };
+    const res = await getCustomerOpenBills(models, 1, {});
+    const [jack, other] = res.bills[0].machine_counts;
+    expect(jack).toMatchObject({ equipment_id: 5, is_bulk_item: true, expected_return_date: "2026-11-22", units_out: 4, borrow_quantity: 6 });
+    expect(other).toMatchObject({ equipment_id: 9, is_bulk_item: false, expected_return_date: "2026-11-24" });
+    expect(Object.keys(jack)).not.toContain("_dueFromOut");
+  });
+
+  it("overview brings only this customer's open bills to today's charge, so a return does not jump", async () => {
+    const h = withPlainListWhere(createStatefulHarness(seedWithStrangers()));
+    const { models, state } = h;
+    // Stale: yesterday nothing was accrued yet.
+    expect(state.invoices.get(101).accrued_charges).toBe(0);
+
+    await getSettlementOverview(models, 1);
+
+    // Line 1: due 2026-11-20, today 2026-11-25 → 5 late days × 100 × 15 units.
+    expect(state.invoices.get(101).accrued_charges).toBe(7500);
+    expect(state.invoices.get(201).accrued_charges).toBe(0); // another customer
+    expect(state.invoices.get(104).accrued_charges).toBe(0); // completed
+
+    // Returning everything on bill 101 now costs exactly what the screen already showed.
+    const preview = await previewSettlement(models, 1, { returns: [{ equipment_id: 10, qty: 15 }], invoice_ids: [101] });
+    const b = preview.bills[0];
+    expect(b.before.total_amount).toBe(10500);
+    expect(b.after.total_amount).toBe(b.before.total_amount);
+    expect(b.changes.late_fee_added).toBe(7500);
+  });
+
+  it("save refreshes the charges before locking, so a preview made after the overview still matches", async () => {
+    const { models, state } = withPlainListWhere(createStatefulHarness(seedWithStrangers()));
+    await getSettlementOverview(models, 1);
+    const payload = { returns: [{ equipment_id: 10, qty: 15 }], payments: [{ amount: 2000, method: "Cash" }] };
+    const preview = await previewSettlement(models, 1, payload);
+
+    // Something set the running charge back (e.g. a stale copy); save must bring it to today first.
+    state.invoices.get(102).accrued_charges = 0;
+    state.invoices.get(103).accrued_charges = 0;
+
+    const saved = await saveSettlement(models, 1, { ...payload, preview_version: preview.preview_version }, 1);
+    expect(saved.preview_version).toBe(preview.preview_version);
+    expect(saved.totals.owed_after).toBe(preview.totals.owed_after);
+    expect(state.invoices.get(201).accrued_charges).toBe(0);
+  });
+
+  it("save answers 409 when the day's charge moved after the preview", async () => {
+    const { models } = withPlainListWhere(createStatefulHarness(build3BillSeed()));
+    // Preview read yesterday's (stale) figures; save refreshes and sees different totals.
+    const preview = await previewSettlement(models, 1, { payments: [{ amount: 100, method: "Cash" }] });
+    await expect(
+      saveSettlement(models, 1, { payments: [{ amount: 100, method: "Cash" }], preview_version: preview.preview_version }, 1),
+    ).rejects.toBeInstanceOf(SettlementChangedError);
+  });
+});

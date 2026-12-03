@@ -26,6 +26,7 @@ import {
 import { validateReason } from "./activitySettingsService.js";
 import { recordActivity } from "./activityService.js";
 import { touchCustomerBrief } from "./customerBriefService.js";
+import { refreshAccruals } from "./accrualService.js";
 
 const MAX_BILLS_PER_SETTLEMENT = 200;
 const MAX_LINES_PER_SETTLEMENT = 500;
@@ -77,11 +78,33 @@ const maybeRecordActivity = async (models, event, opts) => {
 };
 
 /**
+ * Bring the running charges of this customer's open bills up to `now`, so the figures on the
+ * settlement screens are today's and a return does not jump from yesterday's charge to today's.
+ * Only this customer's open bills are touched.
+ */
+export const refreshOpenBillCharges = async (models, customerId, { now = new Date(), transaction } = {}) => {
+  if (!models.Invoice?.findAll) return { invoices: 0, changed: 0 };
+  const open = await models.Invoice.findAll({
+    where: {
+      customer_id: customerId,
+      is_deleted: false,
+      status: { [Op.in]: ["Active", "PendingPayment"] },
+    },
+    attributes: ["invoice_id"],
+    order: [["invoice_id", "ASC"]],
+    ...(transaction ? { transaction } : {}),
+  });
+  const invoiceIds = open.map((i) => Number(i.invoice_id));
+  if (invoiceIds.length === 0) return { invoices: 0, changed: 0 };
+  return refreshAccruals(models, { invoiceIds, now, transaction });
+};
+
+/**
  * 1. GET /api/customers/:id/settlement/overview
  * Returns customer card numbers and machines bar (per equipment_id still out) in ONE SQL query
  * using the shared invoiceBalance.js SQL expressions.
  */
-export const getSettlementOverview = async (models, customerId) => {
+export const getSettlementOverview = async (models, customerId, { now = new Date() } = {}) => {
   const cid = Number(customerId);
   if (!Number.isInteger(cid) || cid <= 0) {
     throw new AppError("Invalid customer id.", 400);
@@ -91,6 +114,8 @@ export const getSettlementOverview = async (models, customerId) => {
   if (!customer || customer.customer_delete_status) {
     throw new AppError("Customer not found.", 404);
   }
+
+  await refreshOpenBillCharges(models, cid, { now });
 
   // Single SQL query for all open bills + active lines still out
   const rows = await models.sequelize.query(
@@ -262,11 +287,15 @@ export const getSettlementOverview = async (models, customerId) => {
  * 2. GET /api/customers/:id/open-bills
  * Paginated (30/page) filtered & sorted bill cards for Step 2, fast for 2,000+ bills.
  */
-export const getCustomerOpenBills = async (models, customerId, query = {}) => {
+export const getCustomerOpenBills = async (models, customerId, query = {}, { now: nowOpt } = {}) => {
   const cid = Number(customerId);
   if (!Number.isInteger(cid) || cid <= 0) {
     throw new AppError("Invalid customer id.", 400);
   }
+
+  // The overview and this list are loaded side by side; both bring the charges up to date so
+  // neither shows yesterday's figure.
+  await refreshOpenBillCharges(models, cid, { now: nowOpt || new Date() });
 
   const filter = String(query.filter || "payment_due");
   const sort = String(query.sort || "oldest");
@@ -295,7 +324,7 @@ export const getCustomerOpenBills = async (models, customerId, query = {}) => {
   }
 
   // Date preset / custom
-  const now = new Date();
+  const now = nowOpt || new Date();
   const todayYmd = dayInShopTz(now);
   let fromYmd = query.from ? String(query.from).slice(0, 10) : null;
   let toYmd = query.to ? String(query.to).slice(0, 10) : null;
@@ -394,6 +423,7 @@ export const getCustomerOpenBills = async (models, customerId, query = {}) => {
          e.equipment_name,
          e.equipment_name_si,
          e.serial_number,
+         e.is_bulk_item,
          e.image_url
        FROM INVOICE_LINES il
        LEFT JOIN EQUIPMENT e ON e.equipment_id = il.equipment_id
@@ -428,7 +458,9 @@ export const getCustomerOpenBills = async (models, customerId, query = {}) => {
           equipment_name: l.equipment_name,
           equipment_name_si: l.equipment_name_si || null,
           serial_number: l.serial_number || null,
+          is_bulk_item: Boolean(l.is_bulk_item),
           image_url: l.image_url || null,
+          expected_return_date: null,
           borrow_quantity: 0,
           returned_qty: 0,
           units_out: 0,
@@ -436,6 +468,19 @@ export const getCustomerOpenBills = async (models, customerId, query = {}) => {
         });
       }
       const entry = equipMap.get(eqId);
+      // Earliest due date among this machine's lines that are still out (else any line).
+      if (l.expected_return_date) {
+        const due = String(l.expected_return_date).slice(0, 10);
+        const stillOut = uOut > 0;
+        if (
+          !entry.expected_return_date ||
+          (stillOut && (!entry._dueFromOut || due < entry.expected_return_date)) ||
+          (!stillOut && !entry._dueFromOut && due < entry.expected_return_date)
+        ) {
+          entry.expected_return_date = due;
+          entry._dueFromOut = entry._dueFromOut || stillOut;
+        }
+      }
       entry.borrow_quantity += Number(l.borrow_quantity || 0);
       entry.returned_qty += Number(l.good_returned_qty || 0) + Number(l.defective_returned_qty || 0);
       entry.units_out += uOut;
@@ -459,7 +504,7 @@ export const getCustomerOpenBills = async (models, customerId, query = {}) => {
       balance: round2(Math.max(0, Number(r.owed || 0))),
       growing_per_day: round2(growingPerDay),
       machines_out_count: machinesOutTotal,
-      machine_counts: [...equipMap.values()],
+      machine_counts: [...equipMap.values()].map(({ _dueFromOut, ...m }) => m),
       id_card_status: Number(r.id_card_status || 0),
       on_behalf_of_customer_id: r.borrowed_on_behalf_of_customer_id || null,
     };
@@ -662,6 +707,45 @@ const buildMachineCountsFromLines = (lines, lineOverridesMap = null) => {
     byEq.get(eqId).units_out += out;
   }
   return { totalOut, byType: [...byEq.values()] };
+};
+
+const ymdOrNull = (v) => {
+  if (!v) return null;
+  if (v instanceof Date) return Number.isNaN(v.getTime()) ? null : v.toISOString().slice(0, 10);
+  return String(v).slice(0, 10);
+};
+
+/**
+ * Every rental line of a bill with what happens to it in this settlement. `changes.lines` only
+ * lists the lines that get units back; the screens need all of them (e.g. to move a unit to
+ * another bill, or to draw the bill's items).
+ */
+const buildBillLines = (inv, dryRet) => {
+  const resultByLine = new Map((dryRet?.lineResults || []).map((r) => [Number(r.line_id), r]));
+  return (inv.InvoiceLines || []).map((l) => {
+      const borrowQty = Number(l.borrow_quantity || 0);
+      const returnedBefore = Number(l.good_returned_qty || 0) + Number(l.defective_returned_qty || 0);
+      const outBefore = Math.max(0, borrowQty - returnedBefore);
+      const r = resultByLine.get(Number(l.line_id));
+      const returnedNow = r ? Number(r.returned_qty || 0) : 0;
+      return {
+        line_id: Number(l.line_id),
+        equipment_id: Number(l.equipment_id),
+        equipment_name: l.Equipment?.equipment_name || `Equipment #${l.equipment_id}`,
+        equipment_name_si: l.Equipment?.equipment_name_si || null,
+        serial_number: l.Equipment?.serial_number || null,
+        is_bulk_item: Boolean(l.Equipment?.is_bulk_item),
+        image_url: l.Equipment?.image_url || null,
+        borrow_quantity: borrowQty,
+        expected_return_date: ymdOrNull(l.expected_return_date),
+        returned_before: returnedBefore,
+        out_before: outBefore,
+        returned_qty: returnedNow,
+        damaged_qty: r ? Number(r.defective_qty || 0) : 0,
+        out_after: Math.max(0, outBefore - returnedNow),
+        late_fee: r ? round2(r.line_late_fee) : 0,
+      };
+    });
 };
 
 /**
@@ -1139,6 +1223,7 @@ export const previewSettlement = async (
         discount_reason: w.discountReason,
         lines: w.dryRet ? w.dryRet.lineResults : [],
       },
+      lines: buildBillLines(w.inv, w.dryRet),
       stamps: {
         paid_off: afterBalance <= BALANCE_TOLERANCE,
         ready_to_close: afterBalance <= BALANCE_TOLERANCE && w.afterMachines.totalOut === 0,
@@ -1264,6 +1349,10 @@ export const saveSettlement = async (models, customerId, payload = {}, userId, {
     if (!customer || customer.customer_delete_status) {
       throw new AppError("Customer not found.", 404);
     }
+
+    // Today's running charges before the bills are locked and read, so the saved figures are the
+    // ones the cashier saw in the preview (the overview refreshed them the same way).
+    await refreshOpenBillCharges(models, cid, { now, transaction: t });
 
     const where = {
       customer_id: cid,
