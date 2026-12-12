@@ -2,6 +2,7 @@ import { Op } from "sequelize";
 import { findCustomerIdsBySearch, isWholeNumber } from "../utils/customerSearch.js";
 import AppError from "../utils/AppError.js";
 import { getCollectionsSettings } from "./collectionsSettingsService.js";
+import { getRentalDaySettings } from "./rentalDaySettingsService.js";
 import { liveTotalOf, owedAmount } from "../utils/invoiceBalance.js";
 import { lineAccrual, refreshAccruals } from "./accrualService.js";
 import { touchCustomerBrief } from "./customerBriefService.js";
@@ -312,6 +313,8 @@ export const createDispatchInvoice = async (models, payload, userId) => {
       if (mixedCustomer.is_walk_in) throw new AppError("Choose a customer to rent equipment", 422);
     }
 
+    // The shop's return grace today is copied onto each line, so a later change never touches this bill.
+    const { grace_minutes: dayGraceMinutes } = await getRentalDaySettings(models).catch(() => ({ grace_minutes: 0 }));
     const invoiceLinesData = items.map((item) => {
       const start = new Date(item.borrow_date).getTime();
       const end = new Date(item.expected_return_date).getTime();
@@ -338,6 +341,7 @@ export const createDispatchInvoice = async (models, payload, userId) => {
         line_total_amount: lineTotal,
         line_status: "Active",
         track_overdue: item.track_overdue !== false,
+        locked_day_grace_minutes: dayGraceMinutes,
       };
     });
 

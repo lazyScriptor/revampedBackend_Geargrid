@@ -8,6 +8,7 @@ import {
 } from "../controllers/tenantConfigController.js";
 import * as signatureService from "../services/signatureService.js";
 import * as collectionsSettingsService from "../services/collectionsSettingsService.js";
+import { getRentalDaySettings } from "../services/rentalDaySettingsService.js";
 import catchAsync from "../utils/catchAsync.js";
 import { protect, requirePermission } from "../middlewares/authMiddleware.js";
 import { registerContract } from "../utils/contractAdapter.js";
@@ -71,5 +72,15 @@ router
       res.status(200).json({ status: "success", data: settings });
     }),
   );
+
+// The length of a rental day is set by the platform owner; a shop only reads it.
+router.get(
+  "/rental-day",
+  requirePermission("config:view"),
+  catchAsync(async (req, res) => {
+    const settings = await getRentalDaySettings(resolveTenantModels(req));
+    res.status(200).json({ status: "success", data: settings });
+  }),
+);
 
 export default router;

@@ -16,6 +16,7 @@ import {
   chargeableLateDays,
   dayInShopTz,
   elapsedRentalDays,
+  graceMinutesOf,
   isOpenEndedLine,
   lineOutMoment,
   wholeDaysBetween,
@@ -34,7 +35,7 @@ export const lineAccrual = (line, issuedAt, now = new Date()) => {
   const rate = Number(line.locked_extra_daily_rate) || 0;
   if (isOpenEndedLine(line)) {
     // Elapsed time rounded up: past 24 hours is the next day.
-    const daysOut = elapsedRentalDays(lineOutMoment(line, issuedAt), now);
+    const daysOut = elapsedRentalDays(lineOutMoment(line, issuedAt), now, graceMinutesOf(line));
     const extra = Math.max(0, daysOut - Math.max(1, parseInt(line.locked_minimum_days, 10) || 1));
     // Days out are the rental itself (part of the subtotal), not a fee.
     return { accrued_charge: money(extra * rate * pending), accrued_days: extra, days_out: daysOut, rental: true };

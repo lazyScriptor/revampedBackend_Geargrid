@@ -4,6 +4,7 @@ import path from "path";
 import fs from "fs";
 import * as superAdminController from "../controllers/superAdminController.js";
 import * as i18nController from "../controllers/i18nController.js";
+import * as rentalDayController from "../controllers/superAdminRentalDayController.js";
 import {
   protectSuperAdmin,
   logAuditAction,
@@ -51,6 +52,8 @@ router.put("/payment-notice", logAuditAction("PAYMENT_NOTICE_UPDATED"), superAdm
 router.get("/plans", superAdminController.getPlans);
 router.put("/plans", logAuditAction("PLANS_UPDATED"), superAdminController.savePlans);
 router.get("/tenants/:id/plan", superAdminController.getTenantPlan);
+router.get("/tenants/:id/rental-day", rentalDayController.getRentalDay);
+router.put("/tenants/:id/rental-day", logAuditAction("TENANT_RENTAL_DAY_UPDATED"), rentalDayController.saveRentalDay);
 router.get("/tenants", superAdminController.getAllTenants);
 router.get("/tenants/:id", superAdminController.getTenantDetails);
 router.patch(
