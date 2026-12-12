@@ -17,6 +17,9 @@ router.get("/matrix", permMgmtController.getPermissionMatrix);
 router.post("/user-override", permMgmtController.setUserOverride);
 router.delete("/user-override", permMgmtController.removeUserOverride);
 
+// Save one person's whole override draft at once
+router.put("/user-overrides/:userId", permMgmtController.applyUserOverrides);
+
 // Clone permissions between roles
 router.post("/clone-role", permMgmtController.cloneRolePermissions);
 

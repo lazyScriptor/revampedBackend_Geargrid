@@ -77,6 +77,10 @@ export const updateRolePermissions = async (models, roleId, permissionIds, reqUs
     throw new AppError("You cannot modify permissions of a role with a hierarchy level equal to or higher than your own.", 403);
   }
 
+  if (Number(role.hierarchy_level) >= 100) {
+    throw new AppError("The Administrator role always has every permission and cannot be changed.", 403);
+  }
+
   if (role.is_system_default) {
     throw new AppError(
       `The "${role.role_name}" role is a system default and its permissions cannot be modified directly. To adjust permissions for a specific user in this role, use user-level overrides in the Permission Matrix instead.`,
