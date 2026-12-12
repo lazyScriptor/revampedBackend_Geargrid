@@ -14,6 +14,8 @@ import {
   chargeableLateDays,
   dayInShopTz,
   isOpenEndedLine,
+  dueDateOf,
+  hasDueDate,
   lineOutMoment,
   openEndedExtraDays,
   wholeDaysBetween,
@@ -131,6 +133,7 @@ export const getSettlementOverview = async (models, customerId, { now = new Date
        il.line_id,
        il.equipment_id,
        il.expected_return_date,
+       il.track_overdue,
        il.locked_extra_daily_rate,
        ${unitsOutExpr("il")} AS units_out,
        e.equipment_name,
@@ -224,9 +227,11 @@ export const getSettlementOverview = async (models, customerId, { now = new Date
       const m = machinesMap.get(eqId);
       m.units_out += Number(r.units_out);
       m.invoice_ids.add(invId);
-      if (r.expected_return_date) {
-        if (!m.oldest_due_date || String(r.expected_return_date) < String(m.oldest_due_date)) {
-          m.oldest_due_date = r.expected_return_date;
+      // Only a line with a due date has one (the stored date of the others is just the out date).
+      const dueYmd = dueDateOf(r);
+      if (dueYmd) {
+        if (!m.oldest_due_date || dueYmd < String(m.oldest_due_date)) {
+          m.oldest_due_date = dueYmd;
         }
       }
     }
@@ -469,8 +474,9 @@ export const getCustomerOpenBills = async (models, customerId, query = {}, { now
       }
       const entry = equipMap.get(eqId);
       // Earliest due date among this machine's lines that are still out (else any line).
-      if (l.expected_return_date) {
-        const due = String(l.expected_return_date).slice(0, 10);
+      const lineDue = dueDateOf(l);
+      if (lineDue) {
+        const due = lineDue;
         const stillOut = uOut > 0;
         if (
           !entry.expected_return_date ||
@@ -649,21 +655,11 @@ const placeReturnsAcrossBills = ({
         if (Number(a.invoice.invoice_id) !== Number(b.invoice.invoice_id)) {
           return Number(a.invoice.invoice_id) - Number(b.invoice.invoice_id);
         }
-        const ovA =
-          a.line.track_overdue !== false &&
-          a.line.expected_return_date &&
-          String(a.line.expected_return_date) < actualReturnYmd
-            ? 0
-            : 1;
-        const ovB =
-          b.line.track_overdue !== false &&
-          b.line.expected_return_date &&
-          String(b.line.expected_return_date) < actualReturnYmd
-            ? 0
-            : 1;
+        const ovA = dueDateOf(a.line) && dueDateOf(a.line) < actualReturnYmd ? 0 : 1;
+        const ovB = dueDateOf(b.line) && dueDateOf(b.line) < actualReturnYmd ? 0 : 1;
         if (ovA !== ovB) return ovA - ovB;
-        const expA = String(a.line.expected_return_date || "9999-12-31");
-        const expB = String(b.line.expected_return_date || "9999-12-31");
+        const expA = dueDateOf(a.line) || "9999-12-31";
+        const expB = dueDateOf(b.line) || "9999-12-31";
         if (expA !== expB) return expA.localeCompare(expB);
         return Number(a.line.line_id) - Number(b.line.line_id);
       });
@@ -737,13 +733,15 @@ const buildBillLines = (inv, dryRet) => {
         is_bulk_item: Boolean(l.Equipment?.is_bulk_item),
         image_url: l.Equipment?.image_url || null,
         borrow_quantity: borrowQty,
-        expected_return_date: ymdOrNull(l.expected_return_date),
+        expected_return_date: hasDueDate(l) ? ymdOrNull(l.expected_return_date) : null,
+        has_due_date: hasDueDate(l),
         returned_before: returnedBefore,
         out_before: outBefore,
         returned_qty: returnedNow,
         damaged_qty: r ? Number(r.defective_qty || 0) : 0,
         out_after: Math.max(0, outBefore - returnedNow),
         late_fee: r ? round2(r.line_late_fee) : 0,
+        extra_days_fee: r ? round2(r.line_rental_days_fee) : 0,
       };
     });
 };
@@ -936,7 +934,9 @@ export const previewSettlement = async (
 
   // Run dry-run return math per bill
   const dryReturnByInvoice = new Map();
-  let chosenTotalLateFees = 0;
+  let chosenTotalLateFees = 0; // late fees past a set due date only
+  let chosenTotalExtraDays = 0; // rental days on lines with no due date
+  let chosenTotalAllExtra = 0; // both: what the customer is charged for days past the paid period
   for (const inv of invoices) {
     const invId = Number(inv.invoice_id);
     const placedMap = placedByInvoice.get(invId);
@@ -962,10 +962,12 @@ export const previewSettlement = async (
     );
     dryReturnByInvoice.set(invId, res);
     chosenTotalLateFees = round2(chosenTotalLateFees + res.totalLateFees);
+    chosenTotalExtraDays = round2(chosenTotalExtraDays + res.rentalDaysAdded);
+    chosenTotalAllExtra = round2(chosenTotalAllExtra + res.totalExtraCharges);
   }
 
   // Compute cheaper_for_customer alternative if oldest_first and splittable
-  let cheaperAlternative = { available: false, saving: 0, total_late_fees: chosenTotalLateFees };
+  let cheaperAlternative = { available: false, saving: 0, total_late_fees: chosenTotalLateFees, total_extra_days: chosenTotalExtraDays };
   if (hasAnyReturn && hasSplittableEquipment) {
     const altRule = splitRule === "oldest_first" ? "cheaper_for_customer" : "oldest_first";
     const altPlaced = placeReturnsAcrossBills({
@@ -976,6 +978,8 @@ export const previewSettlement = async (
       actualReturnYmd,
     });
     let altLateFees = 0;
+    let altExtraDays = 0;
+    let altAllExtra = 0;
     for (const inv of invoices) {
       const invId = Number(inv.invoice_id);
       const placedMap = altPlaced.placedByInvoice.get(invId);
@@ -997,16 +1001,18 @@ export const previewSettlement = async (
         },
       );
       altLateFees = round2(altLateFees + res.totalLateFees);
+      altExtraDays = round2(altExtraDays + res.rentalDaysAdded);
+      altAllExtra = round2(altAllExtra + res.totalExtraCharges);
     }
     if (splitRule === "oldest_first") {
-      const saving = round2(chosenTotalLateFees - altLateFees);
+      const saving = round2(chosenTotalAllExtra - altAllExtra);
       if (saving > 0.005) {
-        cheaperAlternative = { available: true, saving, total_late_fees: altLateFees };
+        cheaperAlternative = { available: true, saving, total_late_fees: altLateFees, total_extra_days: altExtraDays };
       }
     } else {
-      const saving = round2(altLateFees - chosenTotalLateFees);
+      const saving = round2(altAllExtra - chosenTotalAllExtra);
       if (saving > 0.005) {
-        cheaperAlternative = { available: true, saving, total_late_fees: chosenTotalLateFees };
+        cheaperAlternative = { available: true, saving, total_late_fees: chosenTotalLateFees, total_extra_days: chosenTotalExtraDays };
       }
     }
   }
@@ -1181,7 +1187,8 @@ export const previewSettlement = async (
       returnedQty > 0 ||
       w.paymentApplied > 0 ||
       w.discountAdded > 0 ||
-      lateFeeAdded > 0;
+      lateFeeAdded > 0 ||
+      rentalDaysAdded > 0;
 
     return {
       invoice_id: w.invId,
@@ -1217,6 +1224,7 @@ export const previewSettlement = async (
         late_fee_added: lateFeeAdded,
         rental_days_added: rentalDaysAdded,
         late_fee_difference: w.dryRet ? w.dryRet.lateFeeDifference : 0,
+        rental_days_difference: w.dryRet ? w.dryRet.rentalDaysDifference : 0,
         payment_applied: w.paymentApplied,
         payment_allocations: w.paymentAllocations,
         discount_added: w.discountAdded,
@@ -1243,6 +1251,7 @@ export const previewSettlement = async (
     leftover_amount: leftoverAmount,
     leftover_mode: leftoverMode,
     total_late_fees: chosenTotalLateFees,
+    total_extra_days: chosenTotalExtraDays,
     total_discount: fromCents(billsOut.reduce((s, b) => s + toCents(b.changes.discount_added), 0)),
     affected_bills_count: billsOut.filter((b) => b.changed).length,
   };
@@ -1258,7 +1267,7 @@ export const previewSettlement = async (
     payments: normalizedPayments.map((p) => [p.amount, p.method, p.payment_ymd]),
     returns_placed: billsOut.map((b) => [
       b.invoice_id,
-      b.changes.lines.map((l) => [l.line_id, l.good_qty, l.defective_qty, l.line_late_fee]),
+      b.changes.lines.map((l) => [l.line_id, l.good_qty, l.defective_qty, l.line_late_fee, l.line_rental_days_fee]),
     ]),
     discounts: billsOut.map((b) => [b.invoice_id, b.changes.discount_added]),
     bill_amounts: billsOut.map((b) => [b.invoice_id, b.changes.payment_applied]),
@@ -1670,6 +1679,7 @@ export const saveSettlement = async (models, customerId, payload = {}, userId, {
             invoice_id: b.invoice_id,
             returned_qty: b.changes.returned_qty,
             late_fee_added: b.changes.late_fee_added,
+            rental_days_added: b.changes.rental_days_added,
             payment_applied: b.changes.payment_applied,
             discount_added: b.changes.discount_added,
             balance_after: b.after.balance,
@@ -1687,13 +1697,14 @@ export const saveSettlement = async (models, customerId, payload = {}, userId, {
           invoice_id: changedBills.find((b) => b.changes.returned_qty > 0)?.invoice_id || null,
           customer_id: cid,
           actor_user_id: userId,
-          amount: preview.totals.total_late_fees,
+          amount: round2(preview.totals.total_late_fees + preview.totals.total_extra_days),
           occurred_at: now,
           data: {
             settlement_id: settlementId,
             days_back: returnDaysBack,
             actual_return_date: actualReturnYmd,
             late_fee_difference: changedBills.reduce((s, b) => s + (b.changes.late_fee_difference || 0), 0),
+            rental_days_difference: changedBills.reduce((s, b) => s + (b.changes.rental_days_difference || 0), 0),
             reason_key: validatedReturnDateReason?.key || null,
             reason_note: validatedReturnDateReason?.note || null,
             reason_label_en: validatedReturnDateReason?.label_en || null,

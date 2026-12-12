@@ -59,7 +59,7 @@ const loadMachines = async (models, { start, end, warehouseId, categoryIds }) =>
        LEFT JOIN (
          SELECT il.equipment_id, SUM(${liveLineTotalExpr()}) AS revenue,
                 COUNT(DISTINCT il.invoice_id) AS rentals,
-                SUM(GREATEST(1, DATEDIFF(COALESCE(il.actual_return_date, il.expected_return_date), il.borrow_date)) * il.borrow_quantity) AS days_rented
+                SUM(GREATEST(1, DATEDIFF(COALESCE(il.actual_return_date, CASE WHEN il.track_overdue = 0 THEN CURDATE() ELSE il.expected_return_date END), il.borrow_date)) * il.borrow_quantity) AS days_rented
            FROM INVOICE_LINES il JOIN INVOICES i ON i.invoice_id = il.invoice_id AND i.is_deleted = 0
           WHERE i.issued_date BETWEEN :rangeStart AND :rangeEnd GROUP BY il.equipment_id
        ) r ON r.equipment_id = e.equipment_id

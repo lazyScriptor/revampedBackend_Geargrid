@@ -40,6 +40,21 @@ export const chargeableLateDays = (line, actual) => {
   return Math.max(0, lateDays(line.expected_return_date, actual) - insidePeriod);
 };
 /**
+ * A line has a due date only when return tracking is on (`track_overdue` true/1). A line saved
+ * without one keeps `expected_return_date = borrow_date` only because the column is required, so that
+ * stored date must never be shown or compared as a due date. Missing field = tracked (column default).
+ */
+export const hasDueDate = (line) => {
+  const v = line?.track_overdue;
+  return !(v === false || v === 0 || v === "0");
+};
+/** The due date to show or compare (yyyy-mm-dd), or null when the line has none. */
+export const dueDateOf = (line) => {
+  if (!hasDueDate(line)) return null;
+  const p = ymdParts(line?.expected_return_date);
+  return p ? p.map((n, i) => String(n).padStart(i === 0 ? 4 : 2, "0")).join("-") : null;
+};
+/**
  * No return date was given at dispatch: the line was saved with a due date equal to the out date and
  * return tracking off. (A tracked line whose late fees were waived keeps its real due date, so it is not this.)
  */

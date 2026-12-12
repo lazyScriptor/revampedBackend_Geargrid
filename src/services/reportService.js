@@ -267,7 +267,7 @@ export const getEquipmentUtilization = async (models, filters = {}) => {
     LEFT JOIN (
       SELECT il.equipment_id,
              SUM(GREATEST(1, DATEDIFF(
-               COALESCE(il.actual_return_date, il.expected_return_date),
+               COALESCE(il.actual_return_date, CASE WHEN il.track_overdue = 0 THEN CURDATE() ELSE il.expected_return_date END),
                il.borrow_date
              )) * il.borrow_quantity) AS total_days_rented
       FROM INVOICE_LINES il
