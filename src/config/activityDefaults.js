@@ -5,6 +5,10 @@ export const DEFAULT_ACTIVITY_THRESHOLDS = {
   refundHighAmount: 5000,
 };
 
+// Reasons every shop must have, even when its saved list pre-dates them.
+// They are merged into saved lists when settings are read (an admin may still switch them off).
+export const REQUIRED_REASON_KEYS = { discount: ["extra_day_counted"] };
+
 export const DEFAULT_REASONS = {
   discount: [
     { key: "regular_customer", label_en: "Regular customer", label_si: "නිත්‍ය පාරිභෝගික", active: true },
@@ -12,6 +16,7 @@ export const DEFAULT_REASONS = {
     { key: "our_late_delivery", label_en: "Our late delivery", label_si: "අපගේ ප්‍රමාද බෙදාහැරීම", active: true },
     { key: "equipment_issue", label_en: "Equipment issue", label_si: "උපකරණ ගැටලුව", active: true },
     { key: "owners_instruction", label_en: "Owner's instruction", label_si: "හිමිකරුගේ උපදෙස්", active: true },
+    { key: "extra_day_counted", label_en: "Extra day counted", label_si: "අමතරව දිනයක් ගණන් විය", active: true },
     { key: "other", label_en: "Other", label_si: "වෙනත්", active: true },
   ],
   backdate: [
