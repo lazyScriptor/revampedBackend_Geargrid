@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { Op, Sequelize } from "sequelize";
 
 const mockSendToUsers = vi.fn().mockResolvedValue({ sent: 1, reached: 1 });
@@ -632,6 +632,11 @@ describe("Slice 1: Activity Feed, Reasons, Dates & Review Tags", () => {
   });
 
   it("handles actual_return_date (past ok, future 400, late fee to return date, late_fee_difference stored)", async () => {
+    // The dates below are UTC days, the service counts Sri Lanka days: between 00:00 and 05:30 in
+    // Sri Lanka they differ and the test failed (blocking a deploy). Pin the clock to midday.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-14T12:00:00+05:30"));
+    onTestFinished(() => vi.useRealTimers());
     const fiveDaysAgo = new Date(Date.now() - 5 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
     const threeDaysAgo = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
     const twoDaysAgo = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
