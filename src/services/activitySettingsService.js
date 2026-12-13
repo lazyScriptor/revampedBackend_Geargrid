@@ -3,6 +3,7 @@ import { parseJsonField } from "../utils/jsonFields.js";
 import {
   DEFAULT_ACTIVITY_THRESHOLDS,
   DEFAULT_REASONS,
+  REQUIRED_REASON_KEYS,
   DEFAULT_REVIEW_TAGS,
 } from "../config/activityDefaults.js";
 import { ACTIVITY_EVENT_TYPES } from "../models/ActivityEvent.js";
@@ -24,7 +25,7 @@ const normalizeReasonItem = (item) => {
   };
 };
 
-export const mergeReasonList = (rawList, defaultList) => {
+export const mergeReasonList = (rawList, defaultList, requiredKeys = []) => {
   const source = Array.isArray(rawList) && rawList.length > 0 ? rawList : defaultList;
   const seen = new Set();
   const out = [];
@@ -34,6 +35,13 @@ export const mergeReasonList = (rawList, defaultList) => {
     seen.add(item.key);
     if (item.key === "other") item.active = true;
     out.push(item);
+  }
+  for (const key of requiredKeys) {
+    if (seen.has(key)) continue;
+    const def = defaultList.find((d) => d.key === key);
+    if (!def) continue;
+    seen.add(key);
+    out.push({ ...def });
   }
   const otherDefault = defaultList.find((d) => d.key === "other") || {
     key: "other",
@@ -83,7 +91,7 @@ export const mergeActivitySettings = (customSettings = {}) => {
 
   const reasons = {};
   for (const cat of REASON_CATEGORIES) {
-    reasons[cat] = mergeReasonList(rawReasons[cat], DEFAULT_REASONS[cat]);
+    reasons[cat] = mergeReasonList(rawReasons[cat], DEFAULT_REASONS[cat], REQUIRED_REASON_KEYS[cat]);
   }
 
   const review_tags = {
@@ -158,7 +166,7 @@ export const updateActivitySettings = async (models, payload = {}) => {
         if (!Array.isArray(payload.reasons[cat])) {
           throw new AppError(`reasons.${cat} must be an array.`, 400);
         }
-        nextReasons[cat] = mergeReasonList(payload.reasons[cat], DEFAULT_REASONS[cat]);
+        nextReasons[cat] = mergeReasonList(payload.reasons[cat], DEFAULT_REASONS[cat], REQUIRED_REASON_KEYS[cat]);
       }
     }
     nextCustom.reasons = nextReasons;

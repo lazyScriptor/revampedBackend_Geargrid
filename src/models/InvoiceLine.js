@@ -47,6 +47,8 @@ export default (sequelize) => {
         allowNull: false,
         defaultValue: true,
       },
+      // Return grace (minutes) in force when the line went out: a day is 24 hours plus this. See utils/rentalDays.js.
+      locked_day_grace_minutes: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
       settlement_id: { type: DataTypes.INTEGER, allowNull: true },
     },
     {

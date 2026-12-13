@@ -120,6 +120,7 @@ export const getRentalHistory = async (models, filters = {}) => {
         attributes: [
           "line_id",
           "expected_return_date",
+          "track_overdue",
           "actual_return_date",
           "line_status",
           "borrow_quantity",

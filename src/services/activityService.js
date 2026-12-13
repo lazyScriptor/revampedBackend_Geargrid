@@ -202,11 +202,12 @@ export const buildEventSentence = (type, { invoice_id, amount, data = {}, custom
       const late = Number(data?.late_days || 0);
       const dmg = Number(data?.damaged_qty || 0);
       const qtyText = qty > 0 ? `Returned ${qty} machine(s)` : "Return processed";
-      const lateText = late > 0 ? `${late} day(s) late` : "";
+      const extra = Number(data?.extra_days || 0);
+      const lateText = joinParts([late > 0 ? `${late} day(s) late` : "", extra > 0 ? `${extra} extra day(s)` : ""]);
       const dmgText = dmg > 0 ? `${dmg} damaged` : "";
       return {
         en: joinParts([qtyText, inv, lateText, dmgText, staff]),
-        si: joinParts([qty > 0 ? `උපකරණ ${qty}ක් ආපසු ලැබුණි` : "ආපසු භාරගැනීම", inv, late > 0 ? `දින ${late}ක් ප්‍රමාදයි` : "", dmg > 0 ? `හානි ${dmg}` : "", staff]),
+        si: joinParts([qty > 0 ? `උපකරණ ${qty}ක් ආපසු ලැබුණි` : "ආපසු භාරගැනීම", inv, late > 0 ? `දින ${late}ක් ප්‍රමාදයි` : "", extra > 0 ? `අමතර දින ${extra}ක්` : "", dmg > 0 ? `හානි ${dmg}` : "", staff]),
       };
     }
     case "backdated_return": {
@@ -218,9 +219,16 @@ export const buildEventSentence = (type, { invoice_id, amount, data = {}, custom
           : diff < 0
             ? `late fee Rs ${formatLkr(Math.abs(diff))} more`
             : "";
+      const rdiff = Number(data?.rental_days_difference || 0);
+      const rdiffText =
+        rdiff > 0
+          ? `extra days Rs ${formatLkr(rdiff)} less`
+          : rdiff < 0
+            ? `extra days Rs ${formatLkr(Math.abs(rdiff))} more`
+            : "";
       return {
-        en: joinParts([`Return dated ${days} day(s) back`, diffText, inv, reason, staff]),
-        si: joinParts([`දින ${days}කට පෙර ආපසු භාරගැනීම`, diff > 0 ? `ප්‍රමාද ගාස්තුව Rs ${formatLkr(diff)} අඩුයි` : "", inv, reasonSi, staff]),
+        en: joinParts([`Return dated ${days} day(s) back`, diffText, rdiffText, inv, reason, staff]),
+        si: joinParts([`දින ${days}කට පෙර ආපසු භාරගැනීම`, diff > 0 ? `ප්‍රමාද ගාස්තුව Rs ${formatLkr(diff)} අඩුයි` : "", rdiff > 0 ? `අමතර දින ගාස්තුව Rs ${formatLkr(rdiff)} අඩුයි` : "", inv, reasonSi, staff]),
       };
     }
     case "payment_voided":

@@ -40,6 +40,21 @@ export const chargeableLateDays = (line, actual) => {
   return Math.max(0, lateDays(line.expected_return_date, actual) - insidePeriod);
 };
 /**
+ * A line has a due date only when return tracking is on (`track_overdue` true/1). A line saved
+ * without one keeps `expected_return_date = borrow_date` only because the column is required, so that
+ * stored date must never be shown or compared as a due date. Missing field = tracked (column default).
+ */
+export const hasDueDate = (line) => {
+  const v = line?.track_overdue;
+  return !(v === false || v === 0 || v === "0");
+};
+/** The due date to show or compare (yyyy-mm-dd), or null when the line has none. */
+export const dueDateOf = (line) => {
+  if (!hasDueDate(line)) return null;
+  const p = ymdParts(line?.expected_return_date);
+  return p ? p.map((n, i) => String(n).padStart(i === 0 ? 4 : 2, "0")).join("-") : null;
+};
+/**
  * No return date was given at dispatch: the line was saved with a due date equal to the out date and
  * return tracking off. (A tracked line whose late fees were waived keeps its real due date, so it is not this.)
  */
@@ -64,16 +79,27 @@ export const lineOutMoment = (line, issuedAt) => {
   return dayInShopTz(issued) === day ? issued : new Date(`${day}T${clockInShopTz(issued)}+05:30`);
 };
 
+/** Longest return grace a shop can set (minutes). */
+export const MAX_DAY_GRACE_MINUTES = 720;
+/** A line's locked grace in minutes (0 when the line predates the setting). */
+export const graceMinutesOf = (line) => {
+  const n = Math.floor(Number(line?.locked_day_grace_minutes));
+  return Number.isFinite(n) && n > 0 ? Math.min(n, MAX_DAY_GRACE_MINUTES) : 0;
+};
+
 /**
- * Rental days are elapsed time, rounded up: anything past 24 hours is the next day (29 hours = 2 days).
- * Never less than 1.
+ * Rental days are elapsed time, rounded up: anything past 24 hours (plus the return grace) is the
+ * next day. With no grace 29 hours = 2 days; with 2 hours' grace 25.5 h = 1 day, 26.5 h = 2 days,
+ * 10 days + 1 h = 10 days. Never less than 1. The grace only moves where each day rolls over; it does
+ * not make a day longer (a 10-day rental is still 10 days).
  */
-export const elapsedRentalDays = (outAt, returnAt) => {
+export const elapsedRentalDays = (outAt, returnAt, graceMinutes = 0) => {
   const ms = new Date(returnAt).getTime() - new Date(outAt).getTime();
-  return Number.isFinite(ms) ? Math.max(1, Math.ceil(ms / DAY_MS)) : 1;
+  if (!Number.isFinite(ms)) return 1;
+  const grace = Math.max(0, Number(graceMinutes) || 0) * 60 * 1000;
+  return Math.max(1, Math.ceil((ms - grace) / DAY_MS));
 };
 
 /** Days charged beyond what the locked price already covers, for an open-ended line. */
 export const openEndedExtraDays = (line, outAt, returnAt) =>
-  Math.max(0, elapsedRentalDays(outAt, returnAt) - minDaysOf(line));
-
+  Math.max(0, elapsedRentalDays(outAt, returnAt, graceMinutesOf(line)) - minDaysOf(line));

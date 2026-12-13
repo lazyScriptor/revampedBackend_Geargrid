@@ -2,6 +2,7 @@ import { Op } from "sequelize";
 import { findCustomerIdsBySearch, isWholeNumber } from "../utils/customerSearch.js";
 import AppError from "../utils/AppError.js";
 import { getCollectionsSettings } from "./collectionsSettingsService.js";
+import { getRentalDaySettings } from "./rentalDaySettingsService.js";
 import { liveTotalOf, owedAmount } from "../utils/invoiceBalance.js";
 import { lineAccrual, refreshAccruals } from "./accrualService.js";
 import { touchCustomerBrief } from "./customerBriefService.js";
@@ -57,7 +58,7 @@ export const resolveIssuedDate = (value, now = new Date()) => {
 };
 
 // Rental day maths lives in utils/rentalDays.js (re-exported here for existing callers).
-import { chargeableLateDays, dayInShopTz, isOpenEndedLine, lineOutMoment, openEndedExtraDays, periodCharge, wholeDaysBetween } from "../utils/rentalDays.js";
+import { chargeableLateDays, dayInShopTz, hasDueDate, isOpenEndedLine, lineOutMoment, openEndedExtraDays, periodCharge, wholeDaysBetween } from "../utils/rentalDays.js";
 export { wholeDaysBetween, lateDays, isOpenEndedLine, lineOutMoment, elapsedRentalDays, openEndedExtraDays, periodCharge, chargeableLateDays, contractDays } from "../utils/rentalDays.js";
 
 const maybeRecordActivity = async (models, event, opts) => {
@@ -312,6 +313,8 @@ export const createDispatchInvoice = async (models, payload, userId) => {
       if (mixedCustomer.is_walk_in) throw new AppError("Choose a customer to rent equipment", 422);
     }
 
+    // The shop's return grace today is copied onto each line, so a later change never touches this bill.
+    const { grace_minutes: dayGraceMinutes } = await getRentalDaySettings(models).catch(() => ({ grace_minutes: 0 }));
     const invoiceLinesData = items.map((item) => {
       const start = new Date(item.borrow_date).getTime();
       const end = new Date(item.expected_return_date).getTime();
@@ -338,6 +341,7 @@ export const createDispatchInvoice = async (models, payload, userId) => {
         line_total_amount: lineTotal,
         line_status: "Active",
         track_overdue: item.track_overdue !== false,
+        locked_day_grace_minutes: dayGraceMinutes,
       };
     });
 
@@ -898,9 +902,11 @@ export const executeReturnOnInvoice = async (
 
   let totalLateFees = 0;
   let nowLateFees = 0;
+  let nowRentalDays = 0;
   let totalReturnedQty = 0;
   let totalDamagedQty = 0;
   let maxLateDays = 0;
+  let maxExtraDays = 0;
   // Days out on lines with no return date are the rental itself, so they also go into the
   // subtotal. Only late days past a set due date are a late fee (outside the subtotal).
   let rentalDaysAdded = 0;
@@ -969,20 +975,32 @@ export const executeReturnOnInvoice = async (
         ? chargeableLateDays(line, todayYmd)
         : 0;
 
-    if (extraDays > maxLateDays) maxLateDays = extraDays;
+    // Only days past a set due date are "late"; days on a line with no due date are rental.
+    if (!openEnded && extraDays > maxLateDays) maxLateDays = extraDays;
+    if (openEnded && extraDays > maxExtraDays) maxExtraDays = extraDays;
 
+    // `lineExtra` is the money billed now for days past the paid period. Days on a line with no due
+    // date are ordinary rental (`rentalDaysAdded`); only days past a set due date are a late fee.
+    let lineExtra = 0;
     let lineLateFee = 0;
+    let lineRentalDays = 0;
     if (extraDays > 0) {
-      lineLateFee =
-        extraDays * line.locked_extra_daily_rate * totalReturnedNow;
-      totalLateFees += lineLateFee;
-      if (openEnded) rentalDaysAdded += lineLateFee;
+      lineExtra = extraDays * line.locked_extra_daily_rate * totalReturnedNow;
+      if (openEnded) {
+        lineRentalDays = lineExtra;
+        rentalDaysAdded += lineExtra;
+      } else {
+        lineLateFee = lineExtra;
+        totalLateFees += lineExtra;
+      }
     }
-    let nowLineLateFee = 0;
+    let nowLineExtra = 0;
     if (nowExtraDays > 0) {
-      nowLineLateFee = nowExtraDays * line.locked_extra_daily_rate * totalReturnedNow;
-      nowLateFees += nowLineLateFee;
+      nowLineExtra = nowExtraDays * line.locked_extra_daily_rate * totalReturnedNow;
+      if (openEnded) nowRentalDays += nowLineExtra;
+      else nowLateFees += nowLineExtra;
     }
+    const nowLineLateFee = openEnded ? 0 : nowLineExtra;
 
     // 4. Update the Line Item Stats cumulatively
     const newGoodTotal = (line.good_returned_qty || 0) + goodQty;
@@ -998,7 +1016,7 @@ export const executeReturnOnInvoice = async (
     const updatedTrackOverdue =
       returnData.track_overdue === false ? false : line.track_overdue;
 
-    const newLineTotalAmount = Number(line.line_total_amount) + lineLateFee;
+    const newLineTotalAmount = Number(line.line_total_amount) + lineExtra;
 
     updatedLineOverrides.set(Number(line.line_id), {
       good_returned_qty: newGoodTotal,
@@ -1017,6 +1035,7 @@ export const executeReturnOnInvoice = async (
       returned_qty: totalReturnedNow,
       extra_days: extraDays,
       line_late_fee: Math.round(lineLateFee * 100) / 100,
+      line_rental_days_fee: Math.round(lineRentalDays * 100) / 100,
       now_line_late_fee: Math.round(nowLineLateFee * 100) / 100,
       line_status: newLineStatus,
       remaining_before: remainingToReturn,
@@ -1072,7 +1091,9 @@ export const executeReturnOnInvoice = async (
   }
 
   // 5. Settle Finance and Master Invoice Status
-  const newGrandTotal = Number(invoice.total_amount) + totalLateFees;
+  // Everything billed at this handover for days past the paid period: late fees + rental days.
+  const totalExtraCharges = totalLateFees + rentalDaysAdded;
+  const newGrandTotal = Number(invoice.total_amount) + totalExtraCharges;
   const newSubTotal = Number(invoice.sub_total || 0) + rentalDaysAdded;
 
   if (!dryRun && !skipPayment && final_payment_amount > 0) {
@@ -1176,7 +1197,7 @@ export const executeReturnOnInvoice = async (
         actor_user_id: userId,
         event_category: "SETTLEMENT",
         event_action: "RETURN_PROCESSED",
-        comments: `Handover processed. Late fees: Rs.${totalLateFees}. Status: ${finalStatus}.`,
+        comments: `Handover processed. Late fees: Rs.${totalLateFees}.${rentalDaysAdded > 0 ? ` Extra rental days: Rs.${rentalDaysAdded}.` : ""} Status: ${finalStatus}.`,
         state_payload: {
           lines_returned,
           ...(settlementId ? { settlement_id: settlementId } : {}),
@@ -1189,7 +1210,8 @@ export const executeReturnOnInvoice = async (
   }
 
   const lateFeeDifference = Math.round((nowLateFees - totalLateFees) * 100) / 100;
-  const returnAmount = Number(final_payment_amount || 0) + Number(totalLateFees || 0);
+  const rentalDaysDifference = Math.round((nowRentalDays - rentalDaysAdded) * 100) / 100;
+  const returnAmount = Number(final_payment_amount || 0) + Number(totalExtraCharges || 0);
 
   if (!dryRun && !skipActivities) {
     await maybeRecordActivity(
@@ -1206,7 +1228,9 @@ export const executeReturnOnInvoice = async (
           damaged_qty: totalDamagedQty,
           has_damaged: totalDamagedQty > 0,
           late_days: maxLateDays,
+          extra_days: maxExtraDays,
           late_fees: totalLateFees,
+          rental_days_amount: rentalDaysAdded,
           final_status: finalStatus,
         },
       },
@@ -1221,7 +1245,7 @@ export const executeReturnOnInvoice = async (
           invoice_id,
           customer_id: invoice.customer_id,
           actor_user_id: userId,
-          amount: totalLateFees,
+          amount: totalExtraCharges,
           occurred_at: now,
           data: {
             days_back: returnDaysBack,
@@ -1229,6 +1253,9 @@ export const executeReturnOnInvoice = async (
             late_fee_difference: lateFeeDifference,
             now_late_fees: nowLateFees,
             actual_late_fees: totalLateFees,
+            rental_days_difference: rentalDaysDifference,
+            now_rental_days: nowRentalDays,
+            actual_rental_days: rentalDaysAdded,
             reason_key: validatedDateReason?.key || null,
             reason_note: validatedDateReason?.note || null,
             reason_label_en: validatedDateReason?.label_en || null,
@@ -1246,6 +1273,8 @@ export const executeReturnOnInvoice = async (
     totalLateFees: Math.round(Number(totalLateFees || 0) * 100) / 100,
     nowLateFees: Math.round(Number(nowLateFees || 0) * 100) / 100,
     rentalDaysAdded: Math.round(Number(rentalDaysAdded || 0) * 100) / 100,
+    nowRentalDays: Math.round(Number(nowRentalDays || 0) * 100) / 100,
+    totalExtraCharges: Math.round(Number(totalExtraCharges || 0) * 100) / 100,
     newGrandTotal: Math.round(newGrandTotal * 100) / 100,
     newSubTotal: Math.round(newSubTotal * 100) / 100,
     afterAccruedCharges,
@@ -1254,10 +1283,12 @@ export const executeReturnOnInvoice = async (
     totalReturnedQty,
     totalDamagedQty,
     maxLateDays,
+    maxExtraDays,
     finalPayment: Number(final_payment_amount || 0),
     finalStatus,
     isPaidOff,
     lateFeeDifference,
+    rentalDaysDifference,
     lineResults,
     updatedLineOverrides,
   };
@@ -1300,7 +1331,7 @@ export const processReturn = async (models, payload, userId) => {
           lookupStaffName(models, userId),
         ]);
         const customerName = formatCustomerDisplay(customer);
-        const amount = Number(returnMeta?.finalPayment || 0) + Number(returnMeta?.totalLateFees || 0);
+        const amount = Number(returnMeta?.finalPayment || 0) + Number(returnMeta?.totalExtraCharges || 0);
         await notifyEvent(models, "return_processed", {
           amount,
           actorUserId: userId,
@@ -1350,6 +1381,8 @@ export const previewReturn = async (models, invoiceId, payload = {}) => {
 
   let actualLateFees = 0;
   let nowLateFees = 0;
+  let actualRentalDays = 0;
+  let nowRentalDays = 0;
 
   for (const r of linesReturned) {
     const line = linesMap.get(Number(r.line_id));
@@ -1370,17 +1403,30 @@ export const previewReturn = async (models, invoiceId, payload = {}) => {
         ? chargeableLateDays(line, todayYmd)
         : 0;
 
-    if (extraDays > 0) actualLateFees += extraDays * Number(line.locked_extra_daily_rate) * totalReturnedNow;
-    if (nowExtraDays > 0) nowLateFees += nowExtraDays * Number(line.locked_extra_daily_rate) * totalReturnedNow;
+    // Days on a line with no due date are rental, not a late fee.
+    if (extraDays > 0) {
+      const amt = extraDays * Number(line.locked_extra_daily_rate) * totalReturnedNow;
+      if (openEnded) actualRentalDays += amt;
+      else actualLateFees += amt;
+    }
+    if (nowExtraDays > 0) {
+      const amt = nowExtraDays * Number(line.locked_extra_daily_rate) * totalReturnedNow;
+      if (openEnded) nowRentalDays += amt;
+      else nowLateFees += amt;
+    }
   }
 
   const late_fee_difference = Math.round((nowLateFees - actualLateFees) * 100) / 100;
+  const rental_days_difference = Math.round((nowRentalDays - actualRentalDays) * 100) / 100;
   return {
     actual_return_date: actualReturnYmd,
     days_back: daysBack,
     actual_late_fees: Math.round(actualLateFees * 100) / 100,
     now_late_fees: Math.round(nowLateFees * 100) / 100,
     late_fee_difference,
+    actual_rental_days: Math.round(actualRentalDays * 100) / 100,
+    now_rental_days: Math.round(nowRentalDays * 100) / 100,
+    rental_days_difference,
   };
 };
 
@@ -2244,7 +2290,7 @@ export const getDeviceInvoiceSummary = async (models, device, invoiceId) => {
         !line.actual_return_date &&
         String(line.line_status || "").toLowerCase() !== "returned";
       const days_late =
-        stillOut && line.expected_return_date
+        stillOut && hasDueDate(line) && line.expected_return_date
           ? Math.max(0, wholeDaysBetween(new Date(line.expected_return_date), now))
           : 0;
       return {
@@ -2252,7 +2298,9 @@ export const getDeviceInvoiceSummary = async (models, device, invoiceId) => {
         name: line.Equipment?.equipment_name || `Equipment #${line.equipment_id}`,
         quantity: Number(line.borrow_quantity || 0),
         borrow_date: line.borrow_date ?? null,
-        expected_return_date: line.expected_return_date ?? null,
+        // A line with no due date shows none (its stored date is only the out date).
+        expected_return_date: hasDueDate(line) ? (line.expected_return_date ?? null) : null,
+        has_due_date: hasDueDate(line),
         actual_return_date: line.actual_return_date ?? null,
         good_returned_qty: Number(line.good_returned_qty || 0),
         defective_returned_qty: Number(line.defective_returned_qty || 0),

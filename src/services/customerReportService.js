@@ -65,6 +65,7 @@ export const getAllCustomersReport = async (models, filters = {}) => {
         FROM INVOICE_LINES il
         JOIN INVOICES i ON i.invoice_id = il.invoice_id AND i.is_deleted = 0
         WHERE il.line_status = 'Active'
+          AND il.track_overdue = 1 -- open-ended days are rental, not overdue
         GROUP BY i.customer_id
       ) od ON od.customer_id = c.customer_id
       LEFT JOIN (

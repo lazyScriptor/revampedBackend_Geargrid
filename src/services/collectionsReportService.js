@@ -188,6 +188,7 @@ export const getCollectionsReport = async (models, query = {}) => {
       ? `AND EXISTS (
           SELECT 1 FROM INVOICE_LINES il_d
           WHERE il_d.invoice_id = i.invoice_id
+            AND (il_d.track_overdue IS NULL OR il_d.track_overdue = TRUE)
             AND DATE(il_d.expected_return_date) BETWEEN :fromYmd AND :toYmd
         )`
       : `AND DATE(i.issued_date) BETWEEN :fromYmd AND :toYmd`
@@ -277,6 +278,7 @@ export const getCollectionsReport = async (models, query = {}) => {
         MIN(
           CASE
             WHEN ${lineStillOutSql("il")}
+              AND (il.track_overdue IS NULL OR il.track_overdue = TRUE)
             THEN il.expected_return_date
             ELSE NULL
           END
@@ -641,7 +643,7 @@ export const getCustomerCollectionsDetail = async (models, customerId, query = {
             ELSE 0
           END
         ) AS max_days_overdue,
-        MIN(il.expected_return_date) AS earliest_due_date,
+        MIN(CASE WHEN il.track_overdue IS NULL OR il.track_overdue = TRUE THEN il.expected_return_date ELSE NULL END) AS earliest_due_date,
         MAX(il.actual_return_date) AS last_return_date
       FROM INVOICE_LINES il
       GROUP BY il.invoice_id
@@ -668,7 +670,7 @@ export const getCustomerCollectionsDetail = async (models, customerId, query = {
           COALESCE(il.defective_returned_qty, 0) AS defective_returned_qty,
           ${unitsOutExpr("il")} AS units_out,
           il.line_status,
-          DATE_FORMAT(il.expected_return_date, '%Y-%m-%d') AS expected_return_date,
+          CASE WHEN il.track_overdue IS NULL OR il.track_overdue = TRUE THEN DATE_FORMAT(il.expected_return_date, '%Y-%m-%d') ELSE NULL END AS expected_return_date,
           DATE_FORMAT(il.actual_return_date, '%Y-%m-%d') AS actual_return_date,
           COALESCE(il.accrued_charge, 0) AS accrued_charge,
           il.line_total_amount,

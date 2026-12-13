@@ -6,7 +6,7 @@ import { createNotification } from "./notificationService.js";
 import * as devicePushService from "./devicePushService.js";
 import { isUserAdmin, listAdminUserIds } from "./userService.js";
 import { getTenantPlan } from "./planService.js";
-import { dayInShopTz } from "../utils/rentalDays.js";
+import { dayInShopTz, dueDateOf } from "../utils/rentalDays.js";
 import { liveTotalOf, owedAmount } from "../utils/invoiceBalance.js";
 import { findPhonesMissingRecordings, getLatestRecordingByDevice } from "./callRecordingService.js";
 import { getPhoneAssistantPolicy } from "./phoneAssistantPolicyService.js";
@@ -743,17 +743,16 @@ export const sendDailySummaryPush = async (models, { now = new Date(), tenantDbN
     if (["Active", "PendingPayment"].includes(inv.status)) {
       const hasOverdueLine = (inv.InvoiceLines || []).some(
         (l) =>
-          l.line_status !== "Completed" &&
-          l.expected_return_date &&
-          String(l.expected_return_date).slice(0, 10) < todayYmd,
+          l.line_status === "Active" &&
+          dueDateOf(l) &&
+          dueDateOf(l) < todayYmd,
       );
       if (hasOverdueLine) overdueCount += 1;
 
       const hasTomorrowLine = (inv.InvoiceLines || []).some(
         (l) =>
-          l.line_status !== "Completed" &&
-          l.expected_return_date &&
-          String(l.expected_return_date).slice(0, 10) === tomorrowYmd,
+          l.line_status === "Active" &&
+          dueDateOf(l) === tomorrowYmd,
       );
       if (hasTomorrowLine) dueTomorrowCount += 1;
     }

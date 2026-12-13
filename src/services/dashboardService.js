@@ -251,7 +251,7 @@ export const getUtilizationSparkline = async (models, { warehouseId } = {}) => {
            AND il.borrow_date <= :day
            AND (
              il.actual_return_date >= :day
-             OR (il.actual_return_date IS NULL AND il.expected_return_date >= :day)
+             OR (il.actual_return_date IS NULL AND (il.track_overdue = 0 OR il.expected_return_date >= :day))
            )
            ${warehouseId ? "AND EXISTS (SELECT 1 FROM EQUIPMENT e WHERE e.equipment_id = il.equipment_id AND e.warehouse_id = :warehouseId)" : ""}`,
         {
@@ -533,8 +533,10 @@ export const getOpenInvoices = async (models, params = {}) => {
       SELECT
         il.invoice_id,
         SUM(${unitsOutExpr("il")}) AS units_out,
+        -- Only lines with a due date (track_overdue on) have one; the stored date of the others is just the out date.
         MIN(CASE
           WHEN ${unitsOutExpr("il")} > 0
+            AND (il.track_overdue IS NULL OR il.track_overdue = TRUE)
           THEN il.expected_return_date
           ELSE NULL
         END) AS earliest_due_date,
