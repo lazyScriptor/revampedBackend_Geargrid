@@ -742,6 +742,7 @@ const buildBillLines = (inv, dryRet) => {
         out_after: Math.max(0, outBefore - returnedNow),
         late_fee: r ? round2(r.line_late_fee) : 0,
         extra_days_fee: r ? round2(r.line_rental_days_fee) : 0,
+        extra_daily_rate: round2(l.locked_extra_daily_rate || 0),
       };
     });
 };
