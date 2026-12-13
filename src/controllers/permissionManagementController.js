@@ -55,3 +55,12 @@ export const getUserEffectivePermissions = catchAsync(async (req, res) => {
   );
   res.status(200).json({ status: "success", data: { permissions: perms } });
 });
+
+export const applyUserOverrides = catchAsync(async (req, res) => {
+  const overrides = await permissionManagementService.applyUserOverrides(
+    getModels(req),
+    req.params.userId,
+    req.body.changes,
+  );
+  res.status(200).json({ status: "success", data: { overrides } });
+});

@@ -41,10 +41,14 @@ describe("WhatsApp routes", () => {
 });
 
 describe("permission catalogs", () => {
-  it.each(["src/scripts/seedPermissions.js", "src/services/superAdminTenantService.js"])("%s lists both WhatsApp permissions (new tenants)", (file) => {
+  it.each(["src/scripts/seedPermissions.js", "src/services/superAdminTenantService.js"])("%s builds new shops from the shared catalogue", (file) => {
     const text = fs.readFileSync(path.join(root, file), "utf8");
-    expect(text).toContain('"whatsapp:send"');
-    expect(text).toContain('"whatsapp:manage"');
+    expect(text).toContain("permissionRows()");
+  });
+
+  it("the shared catalogue lists both WhatsApp permissions", async () => {
+    const { catalogCodes } = await import("../../src/config/permissionCatalog.js");
+    expect(catalogCodes()).toEqual(expect.arrayContaining(["whatsapp:send", "whatsapp:manage"]));
   });
 });
 
