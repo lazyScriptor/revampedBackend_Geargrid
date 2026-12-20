@@ -1,6 +1,8 @@
 import { DataTypes } from "sequelize";
 import { returnableBaseQty, returnableQty, returnedTotalOf } from "../utils/saleReturnMath.js";
 
+export const HELD_DOCUMENT_TYPES = ["nic", "driving_licence", "passport"];
+
 export default (sequelize) => {
   const Invoice = sequelize.define(
     "Invoice",
@@ -51,6 +53,19 @@ export default (sequelize) => {
         type: DataTypes.TINYINT,
         allowNull: false,
         defaultValue: 0,
+      },
+      held_document_type: {
+        type: DataTypes.STRING(20),
+        allowNull: true,
+        defaultValue: null,
+        validate: {
+          isIn: [HELD_DOCUMENT_TYPES],
+        },
+      },
+      document_returned_at: {
+        type: DataTypes.DATE,
+        allowNull: true,
+        defaultValue: null,
       },
       number_of_days_of_the_bill: { type: DataTypes.INTEGER, allowNull: false },
       status: {
