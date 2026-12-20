@@ -30,6 +30,7 @@ export const createInvoice = catchAsync(async (req, res, next) => {
     discount_amount,
     discount_reason,
     warehouse_id,
+    held_document_type,
   } = req.body;
   const userId = req.user.userId;
 
@@ -52,6 +53,7 @@ export const createInvoice = catchAsync(async (req, res, next) => {
       discount_amount,
       discount_reason,
       warehouse_id,
+      held_document_type,
       effectivePermissions: req.effectivePermissions,
     },
     userId,

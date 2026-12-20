@@ -12,6 +12,20 @@ import { createSaleBillLinesAndTotals, ensureWalkInCustomer, fromCents, toCents 
 import { recordActivity, resolveUserActivityVisibility } from "./activityService.js";
 import { validateReason } from "./activitySettingsService.js";
 import { parseJsonField } from "../utils/jsonFields.js";
+import { HELD_DOCUMENT_TYPES } from "../models/Invoice.js";
+
+const normalizeHeldDocumentType = (value) => {
+  if (value === undefined) return { provided: false, type: null };
+  if (value === null || value === "") return { provided: true, type: null };
+  const normalized = String(value).trim().toLowerCase();
+  if (!HELD_DOCUMENT_TYPES.includes(normalized)) {
+    throw new AppError(
+      `Invalid held_document_type "${value}". Allowed values: ${HELD_DOCUMENT_TYPES.join(", ")}.`,
+      400,
+    );
+  }
+  return { provided: true, type: normalized };
+};
 
 const formatLkr = (n) => {
   const num = Number(n || 0);
@@ -98,8 +112,10 @@ export const createDispatchInvoice = async (models, payload, userId) => {
     discount,
     discount_amount,
     warehouse_id,
+    held_document_type,
     effectivePermissions,
   } = payload;
+  const heldDoc = normalizeHeldDocumentType(held_document_type);
   const fees = payload.fees || {};
   const issuedDate = resolveIssuedDate(payload.issued_date);
   const discountAmt = Number(fees?.discount || 0);
@@ -406,7 +422,9 @@ export const createDispatchInvoice = async (models, payload, userId) => {
           }),
         ),
         status: "Active",
-        id_card_status: 1,
+        id_card_status: heldDoc.provided ? (heldDoc.type ? 1 : 0) : 1,
+        held_document_type: heldDoc.type,
+        document_returned_at: null,
         ...(issuedDate ? { issued_date: issuedDate } : {}),
       },
       { transaction: t },
@@ -827,14 +845,28 @@ export const getInvoiceById = async (models, invoiceId) => {
         separate: true,
         order: [["sale_line_id", "ASC"]],
       },
-      { model: models.Payment, separate: true, order: [["payment_id", "ASC"]] },
-      { model: models.InvoiceTrace, separate: true, order: [["createdAt", "DESC"], ["trace_id", "DESC"]] },
+      {
+        model: models.Payment,
+        separate: true,
+        order: [["payment_id", "ASC"]],
+        ...(models.User ? { include: [{ model: models.User, attributes: ["user_id", "first_name", "last_name", "username"], required: false }] } : {}),
+      },
+      {
+        model: models.InvoiceTrace,
+        separate: true,
+        order: [["createdAt", "DESC"], ["trace_id", "DESC"]],
+        ...(models.User ? { include: [{ model: models.User, attributes: ["user_id", "first_name", "last_name", "username"], required: false }] } : {}),
+      },
       // who issued the bill: the cashier named on receipts (read by Invoice.toJSON as `issued_by`)
       ...(models.User ? [{ model: models.User, attributes: ["user_id", "first_name", "last_name", "username"], required: false }] : []),
     ],
   });
 
   if (!invoice) throw new AppError("Invoice not found", 404);
+  if (models.InvoicePrintLog?.count && typeof invoice.setDataValue === "function") {
+    const printCount = await models.InvoicePrintLog.count({ where: { invoice_id: invoiceId } }).catch(() => 0);
+    invoice.setDataValue("print_count", printCount);
+  }
   const settings = await getCollectionsSettings(models).catch(() => null);
   const rec = settings?.call_recording;
   if (rec?.termsLineEnabled && typeof invoice.setDataValue === "function") {
@@ -1173,6 +1205,7 @@ export const executeReturnOnInvoice = async (
         rental_total: Math.round((Number(invoice.rental_total || 0) + rentalDaysAdded) * 100) / 100,
         status: finalStatus,
         id_card_status: shouldReleaseId ? 0 : invoice.id_card_status,
+        ...(shouldReleaseId ? { document_returned_at: now } : {}),
       },
       { transaction: t },
     );
@@ -1463,7 +1496,15 @@ export const completeInvoice = async (models, invoiceId, { release_id_card } = {
       throw new AppError(`Rs.${(-balance).toLocaleString()} is still due back to the customer — record the refund before completing.`, 409);
     }
 
-    await invoice.update({ status: "Completed", id_card_status: release_id_card ? 0 : invoice.id_card_status }, { transaction: t });
+    const returnedAt = release_id_card ? new Date() : undefined;
+    await invoice.update(
+      {
+        status: "Completed",
+        id_card_status: release_id_card ? 0 : invoice.id_card_status,
+        ...(release_id_card ? { document_returned_at: returnedAt } : {}),
+      },
+      { transaction: t },
+    );
     if (release_id_card) {
       await models.Customer.update({ is_id_retained_currently: false }, { where: { customer_id: invoice.customer_id }, transaction: t });
     }
@@ -1701,8 +1742,14 @@ export const toggleVaultStatus = async (models, invoiceId, userId) => {
     if (!invoice) throw new AppError("Invoice not found", 404);
 
     const customer = invoice.Customer;
-    const isCurrentlyRetained = customer ? Boolean(customer.is_id_retained_currently) : false;
+    const isCurrentlyRetained =
+      invoice.id_card_status !== undefined && invoice.id_card_status !== null
+        ? Boolean(invoice.id_card_status)
+        : customer
+          ? Boolean(customer.is_id_retained_currently)
+          : false;
     const newStatus = !isCurrentlyRetained;
+    const returnedAt = newStatus ? null : new Date();
 
     if (customer) {
       await customer.update(
@@ -1710,10 +1757,11 @@ export const toggleVaultStatus = async (models, invoiceId, userId) => {
         { transaction: t },
       );
     }
-    await invoice.update(
-      { id_card_status: newStatus ? 1 : 0 },
-      { transaction: t },
-    );
+    const invoiceUpdate = {
+      id_card_status: newStatus ? 1 : 0,
+      ...(!newStatus || invoice.document_returned_at ? { document_returned_at: returnedAt } : {}),
+    };
+    await invoice.update(invoiceUpdate, { transaction: t });
 
     await models.InvoiceTrace.create(
       {
@@ -1756,6 +1804,8 @@ export const toggleVaultStatus = async (models, invoiceId, userId) => {
     return {
       is_id_retained_currently: newStatus,
       id_card_status: newStatus ? 1 : 0,
+      held_document_type: invoice.held_document_type ?? null,
+      document_returned_at: returnedAt ? returnedAt.toISOString() : null,
     };
   });
 };
@@ -2284,6 +2334,8 @@ export const getDeviceInvoiceSummary = async (models, device, invoiceId) => {
       phone: invoice.Customer?.phone_number ?? null,
       is_walk_in: Boolean(invoice.Customer?.is_walk_in || (!invoice.Customer && !invoice.customer_id)),
       id_card_status: Number(invoice.id_card_status || 0),
+      held_document_type: invoice.held_document_type ?? null,
+      document_returned_at: invoice.document_returned_at ? new Date(invoice.document_returned_at).toISOString() : null,
     },
     items: rentalLines.map((line) => {
       const stillOut =
