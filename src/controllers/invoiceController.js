@@ -1,3 +1,4 @@
+import * as paymentCancelService from "../services/paymentCancelService.js";
 import * as invoiceService from "../services/invoiceService.js";
 import * as invoiceDeletion from "../services/invoiceDeletionService.js";
 import { getCachedTenantConnection } from "../config/database.js";
@@ -127,6 +128,29 @@ export const addPayment = catchAsync(async (req, res, next) => {
       : "Payment added successfully.",
     data: { payment },
   });
+});
+
+export const cancelPayment = catchAsync(async (req, res) => {
+  const data = await paymentCancelService.cancelPayment(
+    getModels(req),
+    req.params.id,
+    req.params.paymentId,
+    { reason: req.body?.reason },
+    req.user.userId,
+  );
+  res.status(200).json({ status: "success", message: "Payment cancelled.", data });
+});
+
+export const restorePayment = catchAsync(async (req, res) => {
+  const data = await paymentCancelService.restorePayment(
+    getModels(req),
+    req.params.id,
+    req.params.paymentId,
+    { admin_password: req.body?.admin_password },
+    req.user.userId,
+    { shopKey: req.user.tenantDbName },
+  );
+  res.status(200).json({ status: "success", message: "Payment brought back.", data });
 });
 
 export const toggleVault = catchAsync(async (req, res, next) => {

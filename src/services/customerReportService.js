@@ -56,6 +56,7 @@ export const getAllCustomersReport = async (models, filters = {}) => {
         FROM PAYMENTS p
         JOIN INVOICES i ON i.invoice_id = p.invoice_id AND i.is_deleted = 0
         WHERE p.payment_amount > 0
+          AND p.is_voided = 0
           AND p.payment_date BETWEEN :rangeStart AND :rangeEnd
         GROUP BY i.customer_id
       ) p_agg ON p_agg.customer_id = c.customer_id

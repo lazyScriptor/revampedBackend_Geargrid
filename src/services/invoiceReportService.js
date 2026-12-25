@@ -131,6 +131,8 @@ export const getRentalHistory = async (models, filters = {}) => {
       {
         model: models.Payment,
         attributes: ["payment_id", "payment_amount", "payment_date"],
+        where: { is_voided: false },
+        required: false,
       },
     ],
     limit: pageSize,

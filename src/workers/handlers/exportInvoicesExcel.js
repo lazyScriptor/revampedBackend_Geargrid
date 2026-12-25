@@ -45,7 +45,7 @@ export default async function exportInvoicesExcel(ctx) {
           attributes: ["customer_type", "company_name", "first_name", "last_name"],
           required: false,
         },
-        { model: models.Payment, attributes: ["payment_amount"], required: false },
+        { model: models.Payment, attributes: ["payment_amount"], where: { is_voided: false }, required: false },
       ],
       offset,
       limit: batchSize,

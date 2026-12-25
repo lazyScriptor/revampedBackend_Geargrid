@@ -18,6 +18,7 @@ export const ACTIVITY_EVENT_TYPES = [
   "customer_payment",
   "call_promise_missed",
   "system",
+  "payment_restored",
 ];
 
 export const ACTIVITY_RISK_LEVELS = ["high", "normal"];

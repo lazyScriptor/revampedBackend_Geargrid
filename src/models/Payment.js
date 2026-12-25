@@ -19,6 +19,8 @@ export default (sequelize) => {
       // Set when the parent invoice is deleted: excluded from revenue but kept for reconciliation.
       is_voided: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
       voided_at: { type: DataTypes.DATE, allowNull: true },
+      // Set only when this one payment was cancelled by staff (null when voided with a deleted bill).
+      voided_by_user_id: { type: DataTypes.INTEGER, allowNull: true },
       // The advance taken when the invoice was written (the cash locker holds cash advances until the invoice is completed).
       is_advance: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
       settlement_id: { type: DataTypes.INTEGER, allowNull: true },
@@ -27,8 +29,8 @@ export default (sequelize) => {
       tableName: "PAYMENTS",
       timestamps: false,
       // NOTE: deliberately NO defaultScope here — a scope `where` makes every `include: Payment`
-      // an INNER JOIN and hides invoices with no payments. Voided payments only ever belong to
-      // deleted invoices (already excluded); direct Payment queries filter is_voided explicitly.
+      // an INNER JOIN and hides invoices with no payments. Voided payments belong
+      // to deleted invoices or were cancelled one by one: every sum must filter is_voided explicitly.
     },
   );
   return Payment;

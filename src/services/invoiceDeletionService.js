@@ -328,7 +328,8 @@ export const restoreInvoice = async (models, invoiceId, actor) => {
     }
 
     // 2. Un-void payments; re-debit wallet deposits.
-    const voided = await models.Payment.unscoped().findAll({ where: { invoice_id: invoiceId, is_voided: true }, transaction: t });
+    // Payments staff had cancelled one by one before the bill was deleted stay cancelled.
+    const voided = await models.Payment.unscoped().findAll({ where: { invoice_id: invoiceId, is_voided: true, voided_by_user_id: null }, transaction: t });
     const walletTotal = voided.filter((p) => p.method === "WalletDeposit").reduce((s, p) => s + Number(p.payment_amount || 0), 0);
     if (walletTotal > 0) {
       const customer = await models.Customer.findByPk(invoice.customer_id, { transaction: t, lock: t.LOCK.UPDATE });
@@ -337,7 +338,7 @@ export const restoreInvoice = async (models, invoiceId, actor) => {
       }
       await customer.update({ deposit_balance: Number(customer.deposit_balance) - walletTotal }, { transaction: t });
     }
-    await models.Payment.unscoped().update({ is_voided: false, voided_at: null }, { where: { invoice_id: invoiceId, is_voided: true }, transaction: t });
+    await models.Payment.unscoped().update({ is_voided: false, voided_at: null }, { where: { invoice_id: invoiceId, is_voided: true, voided_by_user_id: null }, transaction: t });
 
     await invoice.update(
       { is_deleted: false, restored_at: new Date(), restored_by: actor.userId },
@@ -421,7 +422,7 @@ export const listDeletedInvoices = async (models, query = {}) => {
   const ids = rows.map((r) => r.invoice_id);
   const voidedByInvoice = new Map();
   if (ids.length) {
-    const pays = await models.Payment.unscoped().findAll({ where: { invoice_id: { [Op.in]: ids }, is_voided: true } });
+    const pays = await models.Payment.unscoped().findAll({ where: { invoice_id: { [Op.in]: ids }, is_voided: true, voided_by_user_id: null } });
     for (const p of pays) voidedByInvoice.set(p.invoice_id, (voidedByInvoice.get(p.invoice_id) || 0) + Number(p.payment_amount || 0));
   }
   const userIds = [...new Set(rows.map((r) => r.deleted_by).filter(Boolean))];

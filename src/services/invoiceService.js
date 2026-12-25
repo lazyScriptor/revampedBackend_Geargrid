@@ -773,6 +773,7 @@ export const getAllInvoices = async (models, queryParams) => {
           model: models.Payment,
           // invoice_id is needed so separate rows can be matched back to their bill.
           attributes: ["payment_id", "invoice_id", "payment_amount", "payment_date", "method"],
+          where: { is_voided: false },
           separate: true,
           order: [["payment_id", "ASC"]],
         },
@@ -863,6 +864,15 @@ export const getInvoiceById = async (models, invoiceId) => {
   });
 
   if (!invoice) throw new AppError("Invoice not found", 404);
+  // `Payments` is money that counts: every screen and printed bill adds it up. Cancelled payments
+  // are sent beside it, only to be shown crossed out.
+  if (Array.isArray(invoice.Payments) && typeof invoice.setDataValue === "function") {
+    const cancelled = invoice.Payments.filter((p) => p.is_voided);
+    const counted = invoice.Payments.filter((p) => !p.is_voided);
+    invoice.setDataValue("Payments", counted);
+    invoice.Payments = counted;
+    invoice.setDataValue("CancelledPayments", cancelled);
+  }
   if (models.InvoicePrintLog?.count && typeof invoice.setDataValue === "function") {
     const printCount = await models.InvoicePrintLog.count({ where: { invoice_id: invoiceId } }).catch(() => 0);
     invoice.setDataValue("print_count", printCount);

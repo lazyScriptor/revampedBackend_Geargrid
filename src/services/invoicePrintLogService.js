@@ -125,7 +125,7 @@ export const recordPrintLog = async (models, user, data, ipAddress = null) => {
                 },
               ]
             : []),
-          ...(models.Payment ? [{ model: models.Payment }] : []),
+          ...(models.Payment ? [{ model: models.Payment, where: { is_voided: false }, required: false }] : []),
           ...(models.InvoiceSaleLine ? [{ model: models.InvoiceSaleLine, as: "SaleLines", required: false }] : []),
           ...(models.User ? [{ model: models.User, attributes: ["user_id", "first_name", "last_name", "username"], required: false }] : []),
         ],

@@ -253,6 +253,8 @@ export const getCustomerInvoices = async (models, customerId) => {
       {
         model: models.Payment,
         attributes: ["payment_id", "payment_amount", "payment_date", "method"],
+        where: { is_voided: false },
+        required: false,
       },
       {
         model: models.Customer,

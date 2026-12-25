@@ -107,6 +107,7 @@ const ACTIVITY_TO_PUSH_KEY = {
   customer_payment: "customer_payment",
   call_promise_missed: "call_promise_missed",
   system: null,
+  payment_restored: null,
 };
 
 export const computeEventRisk = (type, { amount = null, data = {}, after_hours = false, risk = null }, thresholds = {}) => {
@@ -132,6 +133,7 @@ export const computeEventRisk = (type, { amount = null, data = {}, after_hours =
       return Number(data?.days_back || 0) > backdateHighDays ? "high" : "normal";
     case "backdated_return":
     case "payment_voided":
+    case "payment_restored":
     case "invoice_deleted":
     case "id_card_released_unpaid":
       return "high";
@@ -236,6 +238,13 @@ export const buildEventSentence = (type, { invoice_id, amount, data = {}, custom
         en: joinParts([`Payment voided ${amtStr}`.trim(), inv, reason, staff]),
         si: joinParts([`ගෙවීම අවලංගු කළා ${amtStr}`.trim(), inv, reasonSi, staff]),
       };
+    case "payment_restored": {
+      const by = data?.approved_by_name || "";
+      return {
+        en: joinParts([`Cancelled payment brought back ${amtStr}`.trim(), inv, by ? `approved by ${by}` : "", staff]),
+        si: joinParts([`අවලංගු කළ ගෙවීම ආයෙත් ගත්තා ${amtStr}`.trim(), inv, by ? `අනුමත කළේ ${by}` : "", staff]),
+      };
+    }
     case "invoice_deleted":
       return {
         en: joinParts([`Bill deleted ${inv}`.trim(), amtStr, reason, staff]),
