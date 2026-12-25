@@ -11,11 +11,12 @@ const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 // First match wins. Paths are without the /api prefix.
 const RULES = [
-  // Bills move money and machines: returns put stock back, payments change balances.
+  // Bills move money and machines: returns put stock back, payments change balances. "stock" is the
+  // shop's sale items: screens then ask only for the quantities that changed.
   { test: /^\/invoices\/print-logs/, topics: [] },
-  { test: /^\/invoices/, topics: ["invoices", "equipment", "customers", "dashboard"] },
-  { test: /^\/customers\/\d+\/settlement/, topics: ["invoices", "equipment", "customers", "dashboard"] },
-  { test: /^\/settlements/, topics: ["invoices", "equipment", "customers", "dashboard"] },
+  { test: /^\/invoices/, topics: ["invoices", "equipment", "customers", "dashboard", "stock"] },
+  { test: /^\/customers\/\d+\/settlement/, topics: ["invoices", "equipment", "customers", "dashboard", "stock"] },
+  { test: /^\/settlements/, topics: ["invoices", "equipment", "customers", "dashboard", "stock"] },
   { test: /^\/customers/, topics: ["customers"] },
   { test: /^\/(equipment|categories|defects|warehouses)/, topics: ["equipment", "dashboard"] },
   { test: /^\/retail/, topics: ["retail", "equipment", "dashboard"] },

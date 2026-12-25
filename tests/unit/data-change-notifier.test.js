@@ -18,7 +18,7 @@ describe("data:changed notices", () => {
   beforeEach(() => vi.mocked(emitToTenant).mockReset());
 
   it("maps paths to the data they change", () => {
-    expect(topicsForPath("/api/invoices/45/return")).toEqual({ topics: ["invoices", "equipment", "customers", "dashboard"], invoice_id: 45 });
+    expect(topicsForPath("/api/invoices/45/return")).toEqual({ topics: ["invoices", "equipment", "customers", "dashboard", "stock"], invoice_id: 45 });
     expect(topicsForPath("/api/customers/12")).toEqual({ topics: ["customers"], customer_id: 12 });
     expect(topicsForPath("/api/customers/12/settlement")?.topics).toContain("equipment");
     expect(topicsForPath("/api/equipment/9")?.topics).toEqual(["equipment", "dashboard"]);
