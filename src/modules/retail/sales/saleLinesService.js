@@ -567,7 +567,7 @@ export const getToSortDeskItems = async (models, { page = 1, limit = 20 } = {}) 
     include: [
       {
         model: models.Invoice,
-        attributes: ["invoice_id", "invoice_number", "issued_date", "customer_id"],
+        attributes: ["invoice_id", "issued_date", "customer_id"],
         required: false,
       },
     ],
