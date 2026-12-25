@@ -18,6 +18,8 @@ const RULES = [
   { test: /^\/customers\/\d+\/settlement/, topics: ["invoices", "equipment", "customers", "dashboard", "stock"] },
   { test: /^\/settlements/, topics: ["invoices", "equipment", "customers", "dashboard", "stock"] },
   { test: /^\/customers/, topics: ["customers"] },
+  { test: /^\/customer-tiers\/preview/, topics: [] },
+  { test: /^\/customer-tiers/, topics: ["customers", "dashboard"] },
   { test: /^\/(equipment|categories|defects|warehouses)/, topics: ["equipment", "dashboard"] },
   { test: /^\/retail/, topics: ["retail", "equipment", "dashboard"] },
   { test: /^\/(expenses|accounting)/, topics: ["dashboard"] },

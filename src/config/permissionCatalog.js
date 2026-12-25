@@ -74,6 +74,7 @@ export const PERMISSION_CATALOG = [
   P("customer:edit", "customers", "Edit and remove customers", "පාරිභෝගිකයන් සංස්කරණය සහ ඉවත් කිරීම", "Change customer details. This also lets them delete a customer.", "පාරිභෝගික විස්තර වෙනස් කරන්න. මෙයින් පාරිභෝගිකයෙකු මැකීමට ද හැකිය.", R),
   P("customer:bulk_edit", "customers", "Edit many customers", "පාරිභෝගිකයන් රැසක් සංස්කරණය", "Change several customers at once in the sheet.", "පත්‍රිකාවේ පාරිභෝගිකයන් කිහිප දෙනෙකු එකවර වෙනස් කරන්න."),
   P("customer:delete", "customers", "Delete customers", "පාරිභෝගිකයන් මකන්න", "Not checked today: deleting a customer follows Edit and remove customers.", "දැනට පරීක්ෂා නොකෙරේ: පාරිභෝගිකයෙකු මැකීම «සංස්කරණය සහ ඉවත් කිරීම» අනුගමනය කරයි.", NOT_CHECKED),
+  P("customer:tier_override", "customers", "Override customer tier", "පාරිභෝගික මට්ටම අභිබවා යාම", "Pin or unpin a customer's tier manually.", "පාරිභෝගිකයෙකුගේ මට්ටම අතින් සවි කිරීම හෝ ඉවත් කිරීම.", R),
 
   // ── Equipment & categories ───────────────────────────────────────────────────
   P("equipment:view", "equipment", "See equipment", "උපකරණ බලන්න", "Open the equipment list and details.", "උපකරණ ලැයිස්තුව සහ විස්තර විවෘත කරන්න."),
@@ -204,7 +205,7 @@ export const PERMISSION_PRESETS = [
       "role:view", "role:create", "role:update", "role:delete", "role:assign_permission", "role:bulk_create",
       "role:bulk_delete", "role:bulk_assign_permission", "user:delete", "user:bulk_create", "user:bulk_delete",
       "user:bulk_assign_role", "config:manage", "whatsapp:manage", "devices:manage", "invoice:delete:any",
-      "retail:backdate", "data_arena:import",
+      "retail:backdate", "data_arena:import", "customer:tier_override",
     ],
   },
   {

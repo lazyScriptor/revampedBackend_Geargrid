@@ -7,6 +7,7 @@
 import { parseTenantDayRange } from "../utils/dateRange.js";
 import { liveTotalExpr } from "../utils/invoiceBalance.js";
 import { findCustomerIdsBySearch, idsForSqlIn } from "../utils/customerSearch.js";
+import { buildTierDecoration, getTierSettings, resolveTierMeta } from "../modules/tiers/index.js";
 
 // All-customers report. One row per customer, with revenue / paid / balance /
 // overdue figures aggregated across all of their invoices in the period.
@@ -36,6 +37,14 @@ export const getAllCustomersReport = async (models, filters = {}) => {
         c.parent_customer_id,
         c.is_id_retained_currently,
         c.deposit_balance,
+        c.tier_level,
+        c.tier_auto_level,
+        c.tier_override_level,
+        c.tier_override_reason,
+        c.tier_override_until,
+        c.tier_since,
+        c.tier_metric_value,
+        c.tier_bill_count,
         COUNT(DISTINCT i.invoice_id) AS invoice_count,
         COALESCE(SUM(${liveTotalExpr()}), 0) AS total_revenue,
         COALESCE(p_agg.total_paid, 0) AS total_paid,
@@ -76,6 +85,7 @@ export const getAllCustomersReport = async (models, filters = {}) => {
         GROUP BY customer_id
       ) rv ON rv.customer_id = c.customer_id
       WHERE c.customer_delete_status = FALSE
+        AND COALESCE(c.is_walk_in, 0) = 0
         ${searchIds ? "AND c.customer_id IN (:searchIds)" : ""}
       GROUP BY c.customer_id
       ORDER BY total_revenue DESC, c.customer_id DESC`,
@@ -89,8 +99,51 @@ export const getAllCustomersReport = async (models, filters = {}) => {
     },
   );
 
+  const tierSettings = await getTierSettings(models);
+  const decoratedAll = rows.map((r) => ({
+    ...r,
+    ...buildTierDecoration(r, tierSettings),
+  }));
+
+  const byTierMap = new Map(
+    (tierSettings.tiers || []).map((t) => [
+      Number(t.level),
+      {
+        level: Number(t.level),
+        key: t.key,
+        name: resolveTierMeta(tierSettings, t.level)?.name || t.name.en,
+        color: t.color,
+        customer_count: 0,
+        total_revenue: 0,
+        total_paid: 0,
+        total_balance: 0,
+      },
+    ]),
+  );
+
+  for (const r of decoratedAll) {
+    if (r.tier_level != null && byTierMap.has(Number(r.tier_level))) {
+      const b = byTierMap.get(Number(r.tier_level));
+      b.customer_count += 1;
+      b.total_revenue += parseFloat(r.total_revenue) || 0;
+      b.total_paid += parseFloat(r.total_paid) || 0;
+      b.total_balance += parseFloat(r.balance_due) || 0;
+    }
+  }
+
+  let filteredRows = decoratedAll;
+  if (filters.tier !== undefined && filters.tier !== null && String(filters.tier).trim() !== "") {
+    const rawTier = String(filters.tier).trim().toLowerCase();
+    if (rawTier === "unranked") {
+      filteredRows = decoratedAll.filter((r) => r.tier_level == null);
+    } else {
+      const wanted = new Set(rawTier.split(",").map((s) => Number(s.trim())).filter(Boolean));
+      filteredRows = decoratedAll.filter((r) => r.tier_level != null && wanted.has(Number(r.tier_level)));
+    }
+  }
+
   // Roster totals — useful for the page KPIs.
-  const totals = rows.reduce(
+  const totals = filteredRows.reduce(
     (acc, r) => {
       acc.totalRevenue += parseFloat(r.total_revenue) || 0;
       acc.totalPaid += parseFloat(r.total_paid) || 0;
@@ -103,8 +156,9 @@ export const getAllCustomersReport = async (models, filters = {}) => {
   );
 
   return {
-    rows,
+    rows: filteredRows,
     totals,
+    by_tier: [...byTierMap.values()],
     dateRange: { startDate: startYmd, endDate: endYmd },
   };
 };

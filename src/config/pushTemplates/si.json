@@ -74,5 +74,9 @@
   "call_promise_missed": {
     "title": "පොරොන්දුව කඩ විය",
     "body": "{customer}[ · {amount}]"
+  },
+  "customer_tier_up": {
+    "title": "පාරිභෝගිකයා {tier} මට්ටමට උසස් විය",
+    "body": "{customer} {tier} වෙත ළඟා විය"
   }
 }

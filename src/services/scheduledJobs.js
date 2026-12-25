@@ -2,6 +2,8 @@
 import { QueryTypes } from "sequelize";
 import { getTenantConnection, masterSequelize } from "../config/database.js";
 import { initTenantModels } from "../models/index.js";
+import { dayInShopTz } from "../utils/rentalDays.js";
+import { evaluateCustomers, runMonthlyTierCheck } from "../modules/tiers/index.js";
 import { purgeExpiredCallLogs, sendDueFollowUpPushes } from "./callLogService.js";
 
 const listTenants = () =>
@@ -51,4 +53,18 @@ export const runCallRetentionJob = (options = {}) =>
     "Call retention job",
     (models) => purgeExpiredCallLogs(models, options.now ? { now: options.now } : {}),
     options,
+  );
+
+/** Nightly customer tier evaluation + 1st-of-month threshold balance check. */
+export const runNightlyCustomerTiersJob = (options = {}) =>
+  forEachTenant(
+    "Customer tiers job",
+    async (models) => {
+      const now = options.now || new Date();
+      const evaluated = await evaluateCustomers(models, "all", { now, reasonContext: "auto" });
+      const isFirstOfMonth = dayInShopTz(now).endsWith("-01");
+      const monthly = isFirstOfMonth ? await runMonthlyTierCheck(models, { now }) : null;
+      return { ...evaluated, monthly };
+    },
+    { ...options, activeOnly: true },
   );

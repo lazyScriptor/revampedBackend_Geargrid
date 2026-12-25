@@ -3,6 +3,7 @@ import { validateReason } from "./activitySettingsService.js";
 import { recordActivity } from "./activityService.js";
 import { touchCustomerBrief } from "./customerBriefService.js";
 import { verifyAnyAdminPassword } from "./adminPasswordService.js";
+import { scheduleCustomerTierEvaluation } from "../modules/tiers/index.js";
 
 // Older test/tenant model sets may not have the activity feed.
 const maybeRecordActivity = (models, event, opts) =>
@@ -121,6 +122,7 @@ export const cancelPayment = async (models, invoiceId, paymentId, { reason } = {
       { transaction: t },
     );
     await touchCustomerBrief(models, invoice.customer_id, { transaction: t, now });
+    scheduleCustomerTierEvaluation(models, invoice.customer_id, { transaction: t });
     await maybeRecordActivity(
       models,
       {
@@ -195,6 +197,7 @@ export const restorePayment = async (
       { transaction: t },
     );
     await touchCustomerBrief(models, invoice.customer_id, { transaction: t, now });
+    scheduleCustomerTierEvaluation(models, invoice.customer_id, { transaction: t });
     await maybeRecordActivity(
       models,
       {

@@ -2,6 +2,7 @@ export const BRIEF_FIELD_KEYS = [
   "name",
   "company",
   "rating",
+  "tier",
   "status_warning",
   "balance_due",
   "deposit_balance",
@@ -44,7 +45,7 @@ export const DEFAULT_BRIEF_PROFILES = [
   {
     id: "counter",
     name: "Counter staff",
-    fields: ["name", "company", "rating", "status_warning", "active_items", "overdue"],
+    fields: ["name", "company", "rating", "tier", "status_warning", "active_items", "overdue"],
     lock_screen: "name_only",
     amounts: "hidden",
   },

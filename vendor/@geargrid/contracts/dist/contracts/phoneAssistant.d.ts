@@ -25,6 +25,10 @@ export declare const CustomerBriefSchema: z.ZodObject<{
     parent_company: z.ZodOptional<z.ZodNullable<z.ZodString>>;
     phones: z.ZodArray<z.ZodString>;
     rating: z.ZodOptional<z.ZodNullable<z.ZodNumber>>;
+    tier_level: z.ZodOptional<z.ZodNullable<z.ZodNumber>>;
+    tier_name: z.ZodOptional<z.ZodNullable<z.ZodString>>;
+    tier_color: z.ZodOptional<z.ZodNullable<z.ZodString>>;
+    tier_pinned: z.ZodOptional<z.ZodBoolean>;
     nic_number: z.ZodOptional<z.ZodNullable<z.ZodString>>;
     status: z.ZodString;
     blacklist_reason: z.ZodOptional<z.ZodNullable<z.ZodString>>;
@@ -255,6 +259,10 @@ export declare const GetDeviceBriefsContract: {
                 parent_company: z.ZodOptional<z.ZodNullable<z.ZodString>>;
                 phones: z.ZodArray<z.ZodString>;
                 rating: z.ZodOptional<z.ZodNullable<z.ZodNumber>>;
+                tier_level: z.ZodOptional<z.ZodNullable<z.ZodNumber>>;
+                tier_name: z.ZodOptional<z.ZodNullable<z.ZodString>>;
+                tier_color: z.ZodOptional<z.ZodNullable<z.ZodString>>;
+                tier_pinned: z.ZodOptional<z.ZodBoolean>;
                 nic_number: z.ZodOptional<z.ZodNullable<z.ZodString>>;
                 status: z.ZodString;
                 blacklist_reason: z.ZodOptional<z.ZodNullable<z.ZodString>>;
@@ -319,6 +327,10 @@ export declare const LookupDeviceBriefContract: {
                 parent_company: z.ZodOptional<z.ZodNullable<z.ZodString>>;
                 phones: z.ZodArray<z.ZodString>;
                 rating: z.ZodOptional<z.ZodNullable<z.ZodNumber>>;
+                tier_level: z.ZodOptional<z.ZodNullable<z.ZodNumber>>;
+                tier_name: z.ZodOptional<z.ZodNullable<z.ZodString>>;
+                tier_color: z.ZodOptional<z.ZodNullable<z.ZodString>>;
+                tier_pinned: z.ZodOptional<z.ZodBoolean>;
                 nic_number: z.ZodOptional<z.ZodNullable<z.ZodString>>;
                 status: z.ZodString;
                 blacklist_reason: z.ZodOptional<z.ZodNullable<z.ZodString>>;
@@ -362,6 +374,10 @@ export declare const LookupDeviceBriefContract: {
                 parent_company: z.ZodOptional<z.ZodNullable<z.ZodString>>;
                 phones: z.ZodArray<z.ZodString>;
                 rating: z.ZodOptional<z.ZodNullable<z.ZodNumber>>;
+                tier_level: z.ZodOptional<z.ZodNullable<z.ZodNumber>>;
+                tier_name: z.ZodOptional<z.ZodNullable<z.ZodString>>;
+                tier_color: z.ZodOptional<z.ZodNullable<z.ZodString>>;
+                tier_pinned: z.ZodOptional<z.ZodBoolean>;
                 nic_number: z.ZodOptional<z.ZodNullable<z.ZodString>>;
                 status: z.ZodString;
                 blacklist_reason: z.ZodOptional<z.ZodNullable<z.ZodString>>;
@@ -594,6 +610,10 @@ export declare const MissedCallItemSchema: z.ZodObject<{
         parent_company: z.ZodOptional<z.ZodNullable<z.ZodString>>;
         phones: z.ZodArray<z.ZodString>;
         rating: z.ZodOptional<z.ZodNullable<z.ZodNumber>>;
+        tier_level: z.ZodOptional<z.ZodNullable<z.ZodNumber>>;
+        tier_name: z.ZodOptional<z.ZodNullable<z.ZodString>>;
+        tier_color: z.ZodOptional<z.ZodNullable<z.ZodString>>;
+        tier_pinned: z.ZodOptional<z.ZodBoolean>;
         nic_number: z.ZodOptional<z.ZodNullable<z.ZodString>>;
         status: z.ZodString;
         blacklist_reason: z.ZodOptional<z.ZodNullable<z.ZodString>>;
@@ -720,6 +740,10 @@ export declare const GetCallByIdContract: {
                 parent_company: z.ZodOptional<z.ZodNullable<z.ZodString>>;
                 phones: z.ZodArray<z.ZodString>;
                 rating: z.ZodOptional<z.ZodNullable<z.ZodNumber>>;
+                tier_level: z.ZodOptional<z.ZodNullable<z.ZodNumber>>;
+                tier_name: z.ZodOptional<z.ZodNullable<z.ZodString>>;
+                tier_color: z.ZodOptional<z.ZodNullable<z.ZodString>>;
+                tier_pinned: z.ZodOptional<z.ZodBoolean>;
                 nic_number: z.ZodOptional<z.ZodNullable<z.ZodString>>;
                 status: z.ZodString;
                 blacklist_reason: z.ZodOptional<z.ZodNullable<z.ZodString>>;
@@ -3238,6 +3262,10 @@ export declare const ListMissedCallsContract: {
                     parent_company: z.ZodOptional<z.ZodNullable<z.ZodString>>;
                     phones: z.ZodArray<z.ZodString>;
                     rating: z.ZodOptional<z.ZodNullable<z.ZodNumber>>;
+                    tier_level: z.ZodOptional<z.ZodNullable<z.ZodNumber>>;
+                    tier_name: z.ZodOptional<z.ZodNullable<z.ZodString>>;
+                    tier_color: z.ZodOptional<z.ZodNullable<z.ZodString>>;
+                    tier_pinned: z.ZodOptional<z.ZodBoolean>;
                     nic_number: z.ZodOptional<z.ZodNullable<z.ZodString>>;
                     status: z.ZodString;
                     blacklist_reason: z.ZodOptional<z.ZodNullable<z.ZodString>>;
@@ -3330,6 +3358,10 @@ export declare const ListDeviceMissedCallsContract: {
                     parent_company: z.ZodOptional<z.ZodNullable<z.ZodString>>;
                     phones: z.ZodArray<z.ZodString>;
                     rating: z.ZodOptional<z.ZodNullable<z.ZodNumber>>;
+                    tier_level: z.ZodOptional<z.ZodNullable<z.ZodNumber>>;
+                    tier_name: z.ZodOptional<z.ZodNullable<z.ZodString>>;
+                    tier_color: z.ZodOptional<z.ZodNullable<z.ZodString>>;
+                    tier_pinned: z.ZodOptional<z.ZodBoolean>;
                     nic_number: z.ZodOptional<z.ZodNullable<z.ZodString>>;
                     status: z.ZodString;
                     blacklist_reason: z.ZodOptional<z.ZodNullable<z.ZodString>>;

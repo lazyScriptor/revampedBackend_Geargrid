@@ -28,6 +28,7 @@ import {
 import { validateReason } from "./activitySettingsService.js";
 import { recordActivity } from "./activityService.js";
 import { touchCustomerBrief } from "./customerBriefService.js";
+import { scheduleCustomerTierEvaluation } from "../modules/tiers/index.js";
 import { refreshAccruals } from "./accrualService.js";
 
 const MAX_BILLS_PER_SETTLEMENT = 200;
@@ -1651,6 +1652,7 @@ export const saveSettlement = async (models, customerId, payload = {}, userId, {
     }
 
     await touchCustomerBrief(models, cid, { transaction: t, now });
+    scheduleCustomerTierEvaluation(models, cid, { transaction: t });
 
     // 6. Record customer_payment + backdated_return + cheaper_for_customer activities
     const changedBills = preview.bills.filter((b) => b.changed);
@@ -1844,6 +1846,7 @@ export const voidSettlement = async (models, settlementId, userId, { reason = nu
     );
 
     await touchCustomerBrief(models, settlement.customer_id, { transaction: t, now });
+    scheduleCustomerTierEvaluation(models, settlement.customer_id, { transaction: t });
 
     const snap = parseJsonField(settlement.snapshot_json, {});
     const firstInvId = snap?.bills?.find((b) => b.changed)?.invoice_id || null;

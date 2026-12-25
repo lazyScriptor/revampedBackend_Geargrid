@@ -5,6 +5,7 @@ import exportCustomersCsv from "./exportCustomersCsv.js";
 import exportInvoicesExcel from "./exportInvoicesExcel.js";
 import importEquipment from "./importEquipment.js";
 import importCustomers from "./importCustomers.js";
+import recalculateCustomerTiers from "./recalculateCustomerTiers.js";
 
 // Map from BulkJob.operation → handler({ tenantDbName, models, job, reportProgress })
 // Handler returns:
@@ -17,4 +18,5 @@ export const handlers = {
   export_invoices_excel: exportInvoicesExcel,
   import_equipment: importEquipment,
   import_customers: importCustomers,
+  recalculate_customer_tiers: recalculateCustomerTiers,
 };

@@ -12,6 +12,7 @@ import {
 import { getCollectionsSettings } from "./collectionsSettingsService.js";
 import { loadCustomerCallSummaries, matchesCallStateFilter } from "./callSummaryHelper.js";
 import { computeSuggestedOutcome, normalizeInvoiceIds } from "./callLogService.js";
+import { buildTierDecoration, getTierSettings } from "../modules/tiers/index.js";
 
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 
@@ -133,6 +134,9 @@ const getSortValue = (row, sortBy) => {
       return row.overdue.late_money;
     case "rating":
       return row.rating ?? 0;
+    case "tier":
+    case "tier_level":
+      return row.tier_level ?? 99;
     case "last_bill_date":
       return row.last_bill_date;
     case "oldest_unpaid_bill":
@@ -204,6 +208,14 @@ export const getCollectionsReport = async (models, query = {}) => {
       c.phone_number,
       c.nic_number,
       c.status,
+      c.tier_level,
+      c.tier_auto_level,
+      c.tier_override_level,
+      c.tier_override_reason,
+      c.tier_override_until,
+      c.tier_since,
+      c.tier_metric_value,
+      c.tier_bill_count,
       COALESCE(rv.avg_rating, c.rating) AS rating,
       COUNT(DISTINCT i.invoice_id) AS invoice_count,
       SUM(CASE WHEN i.status IN ${OPEN_INVOICE_STATUSES_SQL} THEN 1 ELSE 0 END) AS not_complete_count,
@@ -314,6 +326,7 @@ export const getCollectionsReport = async (models, query = {}) => {
     },
   );
 
+  const tierSettings = await getTierSettings(models);
   const allCustomerRows = (rawRows || []).map((r) => {
     const balance = round2(Number(r.balance) || 0);
     const revenue = round2(Number(r.revenue) || 0);
@@ -335,6 +348,7 @@ export const getCollectionsReport = async (models, query = {}) => {
       status: r.status || "Active",
       is_blacklisted: isBlacklisted,
       rating: r.rating !== null && r.rating !== undefined ? round2(Number(r.rating)) : null,
+      ...buildTierDecoration(r, tierSettings),
       invoice_count: parseInt(r.invoice_count, 10) || 0,
       not_complete_count: parseInt(r.not_complete_count, 10) || 0,
       complete_count: parseInt(r.complete_count, 10) || 0,
@@ -396,6 +410,14 @@ export const getCollectionsReport = async (models, query = {}) => {
       ? Number(query.rating)
       : null;
   const callState = query.call_state ? String(query.call_state).trim() : null;
+  const rawTierFilter =
+    query.tier !== undefined && query.tier !== null && String(query.tier).trim() !== ""
+      ? String(query.tier).trim().toLowerCase()
+      : null;
+  const wantedTiers =
+    rawTierFilter && rawTierFilter !== "unranked"
+      ? new Set(rawTierFilter.split(",").map((s) => Number(s.trim())).filter(Boolean))
+      : null;
 
   const filtered = allCustomerRows.filter((row) => {
     for (const opt of activeOptions) {
@@ -421,6 +443,10 @@ export const getCollectionsReport = async (models, query = {}) => {
       Number.isFinite(ratingFilter) &&
       Math.round(row.rating ?? 0) !== Math.round(ratingFilter)
     ) {
+      return false;
+    }
+    if (rawTierFilter === "unranked" && row.tier_level != null) return false;
+    if (wantedTiers && (row.tier_level == null || !wantedTiers.has(Number(row.tier_level)))) {
       return false;
     }
     if (callState) {
@@ -557,6 +583,14 @@ export const getCustomerCollectionsDetail = async (models, customerId, query = {
       c.phone_number,
       c.nic_number,
       c.status,
+      c.tier_level,
+      c.tier_auto_level,
+      c.tier_override_level,
+      c.tier_override_reason,
+      c.tier_override_until,
+      c.tier_since,
+      c.tier_metric_value,
+      c.tier_bill_count,
       COALESCE(rv.avg_rating, c.rating) AS rating
     FROM CUSTOMERS c
     LEFT JOIN (
@@ -992,6 +1026,8 @@ export const getCustomerCollectionsDetail = async (models, customerId, query = {
     }
   }
 
+  const detailTierSettings = await getTierSettings(models);
+
   return {
     filters_on: filtersOn,
     dateRange: { preset, date_basis: dateBasis, from: fromYmd, to: toYmd },
@@ -1007,6 +1043,7 @@ export const getCustomerCollectionsDetail = async (models, customerId, query = {
         customerRow.rating !== null && customerRow.rating !== undefined
           ? round2(Number(customerRow.rating))
           : null,
+      ...buildTierDecoration(customerRow, detailTierSettings),
       machines_out: [...machineChipMap.values()],
       ...bothTotals.filtered,
     },

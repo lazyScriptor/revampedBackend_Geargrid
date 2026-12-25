@@ -58,6 +58,8 @@ import ActivityEventCommentFactory from "./ActivityEventComment.js";
 import ActivityEventReadFactory from "./ActivityEventRead.js";
 import CustomerSettlementFactory from "./CustomerSettlement.js";
 import SettlementIdempotencyKeyFactory from "./SettlementIdempotencyKey.js";
+import CustomerTierHistoryFactory from "./CustomerTierHistory.js";
+import CustomerTierSettingsHistoryFactory from "./CustomerTierSettingsHistory.js";
 
 // Building ~80 models and their associations is expensive (milliseconds of pure CPU). It used to
 // run on every request and every 2 s per shop in the bulk-job worker, which kept the live server
@@ -137,6 +139,8 @@ const buildTenantModels = (tenantConnection) => {
   const ActivityEventRead = ActivityEventReadFactory(tenantConnection);
   const CustomerSettlement = CustomerSettlementFactory(tenantConnection);
   const SettlementIdempotencyKey = SettlementIdempotencyKeyFactory(tenantConnection);
+  const CustomerTierHistory = CustomerTierHistoryFactory(tenantConnection);
+  const CustomerTierSettingsHistory = CustomerTierSettingsHistoryFactory(tenantConnection);
 
   // ==========================================
   // AUTH & USERS
@@ -439,6 +443,12 @@ const buildTenantModels = (tenantConnection) => {
   CustomerSettlement.hasMany(InvoiceLine, { foreignKey: "settlement_id", constraints: false });
   InvoiceLine.belongsTo(CustomerSettlement, { foreignKey: "settlement_id", constraints: false });
 
+  // ── Customer Tiers ──
+  Customer.hasMany(CustomerTierHistory, { as: "TierHistory", foreignKey: "customer_id", constraints: false });
+  CustomerTierHistory.belongsTo(Customer, { foreignKey: "customer_id", constraints: false });
+  CustomerTierHistory.belongsTo(User, { as: "ChangedByUser", foreignKey: "changed_by", constraints: false });
+  CustomerTierSettingsHistory.belongsTo(User, { as: "ChangedByUser", foreignKey: "changed_by", constraints: false });
+
   return {
     User,
     Role,
@@ -500,6 +510,8 @@ const buildTenantModels = (tenantConnection) => {
     ActivityEventRead,
     CustomerSettlement,
     SettlementIdempotencyKey,
+    CustomerTierHistory,
+    CustomerTierSettingsHistory,
     sequelize: tenantConnection,
   };
 };

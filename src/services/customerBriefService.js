@@ -9,6 +9,7 @@ import {
   loadUserCapabilitiesContext,
   resolveDeviceBriefProfile,
 } from "./phoneAssistantPolicyService.js";
+import { buildTierDecoration, getTierSettings } from "../modules/tiers/index.js";
 
 const OPEN_STATUSES = new Set(["Active", "PendingPayment"]);
 const MAX_ACTIVE_ITEMS = 5;
@@ -155,6 +156,12 @@ export const applyProfileToBrief = (rawBrief, profile) => {
   if (hasField("rating")) {
     out.rating = rawBrief.rating ?? null;
   }
+  if (hasField("tier")) {
+    out.tier_level = rawBrief.tier_level ?? null;
+    out.tier_name = rawBrief.tier_name ?? null;
+    out.tier_color = rawBrief.tier_color ?? null;
+    out.tier_pinned = Boolean(rawBrief.tier_pinned);
+  }
   // Offline search by NIC on the phone: only profiles that name "nic" (or "*") receive it.
   if (hasField("nic")) {
     out.nic_number = rawBrief.nic_number ?? null;
@@ -294,7 +301,7 @@ export const touchCustomerBrief = async (models, customerIds, { transaction, now
 /**
  * Build compact caller briefs for a batch of customer IDs using grouped queries.
  */
-export const buildBriefs = async (models, customerIds, { now = new Date(), profile = null } = {}) => {
+export const buildBriefs = async (models, customerIds, { now = new Date(), profile = null, lang = "en" } = {}) => {
   const requestedIds = normalizeCustomerIds(customerIds);
   if (requestedIds.length === 0 || !models?.Customer?.findAll) return [];
 
@@ -326,7 +333,7 @@ export const buildBriefs = async (models, customerIds, { now = new Date(), profi
   const activeIds = requestedIds.filter((id) => customerById.has(id));
   if (activeIds.length === 0) return [];
 
-  const [phoneRows, invoices, reviews, callNotes] = await Promise.all([
+  const [phoneRows, invoices, reviews, callNotes, tierSettings] = await Promise.all([
     models.CustomerPhone?.findAll
       ? models.CustomerPhone.findAll({
           where: { customer_id: { [Op.in]: activeIds } },
@@ -414,6 +421,7 @@ export const buildBriefs = async (models, customerIds, { now = new Date(), profi
           ],
         })
       : Promise.resolve([]),
+    getTierSettings(models),
   ]);
 
   const callNotesByCustomer = new Map();
@@ -584,6 +592,7 @@ export const buildBriefs = async (models, customerIds, { now = new Date(), profi
       firstRental,
     });
 
+    const tierDec = buildTierDecoration(customer, tierSettings, { lang, todayYmd: today });
     const rawBrief = {
       customer_id: cid,
       display_name: formatDisplayName(customer),
@@ -592,6 +601,10 @@ export const buildBriefs = async (models, customerIds, { now = new Date(), profi
       parent_company: formatParentCompany(customer),
       phones,
       rating,
+      tier_level: tierDec?.tier_level ?? null,
+      tier_name: tierDec?.tier_name ?? null,
+      tier_color: tierDec?.tier_color ?? null,
+      tier_pinned: Boolean(tierDec?.tier_pinned),
       status: String(customer.status || "Active"),
       balance_due: balanceDue,
       deposit_balance: depositBalance,
@@ -669,7 +682,8 @@ export const syncDeviceBriefs = async (models, device, query = {}, { now = new D
   const pageIds = rows.slice(0, limit).map((r) => Number(r.customer_id));
   const nextCursor = hasMore && pageIds.length > 0 ? pageIds[pageIds.length - 1] : null;
 
-  const rawBriefs = await buildBriefs(models, pageIds, { now, profile: null });
+  const briefLang = device?.notification_language || policy?.notifications_language?.default_language || "en";
+  const rawBriefs = await buildBriefs(models, pageIds, { now, profile: null, lang: briefLang });
   const cacheScope = policy?.cache_scope || "all";
   const inScopeBriefs = [];
   const outOfScopeIds = [];
@@ -724,7 +738,8 @@ export const lookupDeviceBrief = async (models, device, query = {}) => {
   const customerIds = await findCustomerIdsByPhone(models, rawPhone);
   if (customerIds.length > 0) {
     const { policy, profile } = await resolveBriefContextForDevice(models, device);
-    const allBriefs = await buildBriefs(models, customerIds, { profile });
+    const briefLang = device?.notification_language || policy?.notifications_language?.default_language || "en";
+    const allBriefs = await buildBriefs(models, customerIds, { profile, lang: briefLang });
     if (allBriefs.length > 0) {
       const briefs = policy?.shared_number === "first_only" ? [allBriefs[0]] : allBriefs;
       return {

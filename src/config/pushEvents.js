@@ -17,6 +17,7 @@ export const PUSH_EVENTS = [
   { key: "review", group: "alerts", default_enabled: true, has_amount: false, placeholders: ["invoice_no", "customer", "staff"] },
   { key: "customer_payment", group: "payments", default_enabled: true, has_amount: true, placeholders: ["amount", "customer", "staff"] },
   { key: "call_promise_missed", group: "alerts", default_enabled: true, has_amount: true, placeholders: ["invoice_no", "amount", "customer"] },
+  { key: "customer_tier_up", group: "alerts", default_enabled: false, has_amount: false, placeholders: ["customer", "tier", "shop"] },
   { key: "daily_summary", group: "digest", default_enabled: false, has_amount: false, placeholders: ["date", "shop"] },
 ];
 

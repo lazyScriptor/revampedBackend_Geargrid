@@ -3,6 +3,7 @@ import AppError from "../utils/AppError.js";
 import { createNotification } from "./notificationService.js";
 import { notifyEvent } from "./pushEventService.js";
 import { touchCustomerBrief } from "./customerBriefService.js";
+import { scheduleCustomerTierEvaluation } from "../modules/tiers/index.js";
 import { restoreForInvoice, voidForInvoice } from "../modules/retail/index.js";
 import { recordActivity } from "./activityService.js";
 
@@ -191,6 +192,7 @@ export const deleteInvoice = async (models, invoiceId, actor, { reason, note } =
     );
 
     await touchCustomerBrief(models, invoice.customer_id, { transaction: t });
+    scheduleCustomerTierEvaluation(models, invoice.customer_id, { transaction: t });
 
     await maybeRecordActivity(
       models,
@@ -357,6 +359,7 @@ export const restoreInvoice = async (models, invoiceId, actor) => {
       { transaction: t },
     );
     await touchCustomerBrief(models, invoice.customer_id, { transaction: t });
+    scheduleCustomerTierEvaluation(models, invoice.customer_id, { transaction: t });
     await maybeRecordActivity(
       models,
       {

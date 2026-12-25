@@ -74,5 +74,9 @@
   "call_promise_missed": {
     "title": "வாக்குறுதி தவறியது",
     "body": "{customer}[ · {amount}]"
+  },
+  "customer_tier_up": {
+    "title": "வாடிக்கையாளர் {tier} நிலைக்கு உயர்ந்தார்",
+    "body": "{customer} {tier} நிலையை அடைந்தார்"
   }
 }

@@ -11,6 +11,11 @@ import AppError from "../utils/AppError.js";
 import { PAID_PER_INVOICE_SQL, liveTotalExpr, liveTotalOf, owedExpr } from "../utils/invoiceBalance.js";
 import { pickWhatsAppNumber, buildWaLink } from "../utils/whatsappPhone.js";
 import {
+  CUSTOMER_TIER_ATTRIBUTES,
+  buildTierDecoration,
+  getTierSettings,
+} from "../modules/tiers/index.js";
+import {
   DEFAULT_TEMPLATES,
   LANGUAGES,
   MAX_TEMPLATE_LENGTH,
@@ -601,10 +606,20 @@ export const getWorklist = async (models, { language, now = new Date() } = {}) =
   const empty = { generated_at: now.toISOString(), today, truncated, summary: { overdue_returns: 0, returns_due_today: 0, returns_due_tomorrow: 0, payments_pending: 0, balance_pending: 0 }, sections: { overdue_returns: [], returns_due_today: [], returns_due_tomorrow: [], payments_pending: [] } };
   if (!invoiceIds.length) return empty;
 
-  const [customers, lines, saleLines, logs, templateMap] = await Promise.all([
+  const [customers, lines, saleLines, logs, templateMap, tierSettings] = await Promise.all([
     models.Customer.findAll({
       where: { customer_id: customerIds },
-      attributes: ["customer_id", "first_name", "last_name", "company_name", "customer_type", "phone_number", "whatsapp_opt_out"],
+      attributes: [
+        "customer_id",
+        "first_name",
+        "last_name",
+        "company_name",
+        "customer_type",
+        "phone_number",
+        "whatsapp_opt_out",
+        "rating",
+        ...CUSTOMER_TIER_ATTRIBUTES,
+      ],
     }),
     models.InvoiceLine.findAll({
       where: { invoice_id: invoiceIds },
@@ -619,6 +634,7 @@ export const getWorklist = async (models, { language, now = new Date() } = {}) =
       order: [["createdAt", "DESC"], ["log_id", "DESC"]],
     }),
     loadTemplateMap(models),
+    getTierSettings(models),
   ]);
 
   const customerById = new Map(customers.map((c) => [c.customer_id, c]));
@@ -658,6 +674,8 @@ export const getWorklist = async (models, { language, now = new Date() } = {}) =
         name: customerDisplayName(customer),
         phone: { digits: number.digits, display: number.display, kind: number.kind, valid: number.valid },
         opted_out: !!customer?.whatsapp_opt_out,
+        rating: customer?.rating ?? null,
+        ...buildTierDecoration(customer, tierSettings, { lang }),
       },
       total,
       balance: paid === null ? null : Math.max(0, total - paidAmt),

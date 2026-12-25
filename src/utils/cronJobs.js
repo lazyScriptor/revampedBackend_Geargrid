@@ -4,7 +4,11 @@ import { Op } from "sequelize";
 import { initMasterModels } from "../models/master/index.js";
 import { initTenantModels } from "../models/index.js";
 import { getTenantPlan } from "../services/planService.js";
-import { runCallRetentionJob, runFollowUpJob } from "../services/scheduledJobs.js";
+import {
+  runCallRetentionJob,
+  runFollowUpJob,
+  runNightlyCustomerTiersJob,
+} from "../services/scheduledJobs.js";
 import { checkStockIntegrity } from "../modules/retail/index.js";
 
 export const runNightlyStockIntegrityCheck = async () => {
@@ -135,6 +139,7 @@ const setupCronJobs = () => {
   // 09:00 is inside shop hours, so a "promise missed" event isn't marked as after-hours.
   // FUTURE (super admin setting): reminder and clean-up times, per shop time zone.
   cron.schedule("0 9 * * *", () => runLogged("follow-up", runFollowUpJob), SHOP_TZ);
+  cron.schedule("0 1 * * *", () => runLogged("customer tiers", runNightlyCustomerTiersJob), SHOP_TZ);
   cron.schedule("30 2 * * *", () => runLogged("call retention", runCallRetentionJob), SHOP_TZ);
 };
 

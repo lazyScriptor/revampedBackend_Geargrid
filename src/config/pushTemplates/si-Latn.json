@@ -74,5 +74,9 @@
   "call_promise_missed": {
     "title": "Poronduwa kada viya",
     "body": "{customer}[ · {amount}]"
+  },
+  "customer_tier_up": {
+    "title": "Customer {tier} mattamata usas viya",
+    "body": "{customer} {tier} veta langa viya"
   }
 }

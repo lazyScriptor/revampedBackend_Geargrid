@@ -11,6 +11,7 @@ import { liveTotalOf, owedAmount } from "../utils/invoiceBalance.js";
 import { findPhonesMissingRecordings, getLatestRecordingByDevice } from "./callRecordingService.js";
 import { getPhoneAssistantPolicy } from "./phoneAssistantPolicyService.js";
 import { renderForRecipient, resolveNotificationLanguage } from "./pushTemplateService.js";
+import { buildDailySummaryTierNote } from "../modules/tiers/monthlyCheck.js";
 
 const DEFAULT_TIMEZONE = "Asia/Colombo";
 const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
@@ -822,9 +823,13 @@ export const sendDailySummaryPush = async (models, { now = new Date(), tenantDbN
   const silent = isWithinQuietHours(settings.quiet_hours, now, tz);
 
   // Only administrators are told which phones are not sending call recordings.
-  const recordingLine = await missingRecordingsLine(models, { now, timezone: tz });
+  const [recordingLine, tierLine] = await Promise.all([
+    missingRecordingsLine(models, { now, timezone: tz }),
+    buildDailySummaryTierNote(models, { now, timezone: tz }),
+  ]);
   const admins = new Set((adminIds || []).map(Number));
-  const adminBody = recordingLine ? `${body} · ${recordingLine}` : null;
+  const adminExtras = [recordingLine, tierLine].filter(Boolean);
+  const adminBody = adminExtras.length > 0 ? `${body} · ${adminExtras.join(" · ")}` : null;
   const audiences = adminBody
     ? [
         { users: recipients.filter((id) => admins.has(id)), text: adminBody },

@@ -4,6 +4,7 @@ import csvParser from "csv-parser";
 import { Parser } from "json2csv";
 import { syncCustomerPhones } from "./customerPhoneService.js";
 import { notifyEvent } from "./pushEventService.js";
+import { scheduleCustomerTierEvaluation } from "../modules/tiers/index.js";
 
 const CSV_FIELDS = [
   "nic_number", // Used as unique identifier
@@ -125,6 +126,11 @@ export const importCustomers = async (models, fileBuffer, actorUserId = null) =>
                   for (const cust of syncedCustomers) {
                     await syncCustomerPhones(models, cust, opts);
                   }
+                  scheduleCustomerTierEvaluation(
+                    models,
+                    syncedCustomers.map((c) => c.customer_id),
+                    { transaction: t },
+                  );
                 }
               }
             };

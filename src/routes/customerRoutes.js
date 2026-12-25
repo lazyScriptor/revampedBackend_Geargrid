@@ -9,6 +9,9 @@ import {
   getParentCustomerOptions,
   bulkUpdateCustomers,
   getCustomerStats,
+  setCustomerTierOverride,
+  clearCustomerTierOverride,
+  getCustomerTierHistory,
 } from '../controllers/customerController.js';
 import { protect, requirePermission } from '../middlewares/authMiddleware.js';
 import { freshAccruals } from "../services/accrualService.js";
@@ -83,6 +86,23 @@ router.post(
   '/:id/settlement/complete-bills',
   requirePermission("invoice:action:process_return"),
   settlementController.completeBills,
+);
+
+// Customer Tiers: manual override & history
+router.get(
+  '/:id/tier-history',
+  requirePermission("customer:view"),
+  getCustomerTierHistory,
+);
+router.put(
+  '/:id/tier-override',
+  requirePermission("customer:tier_override"),
+  setCustomerTierOverride,
+);
+router.delete(
+  '/:id/tier-override',
+  requirePermission("customer:tier_override"),
+  clearCustomerTierOverride,
 );
 
 // GET    /api/customers/5

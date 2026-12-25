@@ -87,7 +87,7 @@ describe("scheduled call jobs", () => {
     state.scheduled.length = 0;
     setupCronJobs();
     const timed = state.scheduled.filter(([, , options]) => options?.timezone === "Asia/Colombo");
-    expect(timed.map(([when]) => when)).toEqual(["0 9 * * *", "30 2 * * *"]);
+    expect(timed.map(([when]) => when)).toEqual(["0 9 * * *", "0 1 * * *", "30 2 * * *"]);
   });
 
   const tenants = [

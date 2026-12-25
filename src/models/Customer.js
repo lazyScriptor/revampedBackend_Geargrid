@@ -66,12 +66,31 @@ export default (sequelize) => {
         allowNull: false,
         defaultValue: "retail",
       },
+      // ── Customer Tiers (Automation Slice 1) ─────────────────────────────
+      tier_level: { type: DataTypes.TINYINT, allowNull: true, defaultValue: null },
+      tier_auto_level: { type: DataTypes.TINYINT, allowNull: true, defaultValue: null },
+      tier_override_level: { type: DataTypes.TINYINT, allowNull: true, defaultValue: null },
+      tier_override_reason: { type: DataTypes.STRING(255), allowNull: true, defaultValue: null },
+      tier_override_until: { type: DataTypes.DATEONLY, allowNull: true, defaultValue: null },
+      tier_override_by: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },
+      tier_since: { type: DataTypes.DATE, allowNull: true, defaultValue: null },
+      tier_metric_value: { type: DataTypes.DECIMAL(12, 2), allowNull: true, defaultValue: null },
+      tier_bill_count: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },
+      tier_evaluated_at: { type: DataTypes.DATE, allowNull: true, defaultValue: null },
+      tier_below_since: { type: DataTypes.DATE, allowNull: true, defaultValue: null },
+      // ── Customer badge (written by the tier evaluation) ──────────────────
+      lifetime_paid: { type: DataTypes.DECIMAL(14, 2), allowNull: true, defaultValue: null },
+      lifetime_visits: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },
+      returned_owed: { type: DataTypes.DECIMAL(12, 2), allowNull: true, defaultValue: null },
+      damage_bills: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },
+      rating_count: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },
     },
     {
       tableName: "CUSTOMERS",
       timestamps: true, // CRITICAL FOR REPORTING: Adds createdAt and updatedAt
       indexes: [
         { fields: ["brief_changed_at"], name: "idx_customers_brief_changed_at" },
+        { fields: ["tier_level"], name: "idx_customers_tier_level" },
       ],
     },
   );

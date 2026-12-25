@@ -74,5 +74,9 @@
   "call_promise_missed": {
     "title": "Promise missed",
     "body": "{customer}[ · {amount}]"
+  },
+  "customer_tier_up": {
+    "title": "Customer moved up to {tier}",
+    "body": "{customer} reached {tier}"
   }
 }

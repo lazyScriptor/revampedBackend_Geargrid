@@ -16,6 +16,24 @@ import {
   loadCustomerCallSummaries,
   matchesCallStateFilter,
 } from "./callSummaryHelper.js";
+import {
+  CUSTOMER_BADGE_ATTRIBUTES,
+  CUSTOMER_TIER_ATTRIBUTES,
+  buildBadgeFigures,
+  buildTierDecoration,
+  getTierSettings,
+} from "../modules/tiers/index.js";
+
+// The badge is a few columns of CUSTOMERS plus the shop's level names: no extra joins.
+const BADGE_COLUMNS = [...CUSTOMER_TIER_ATTRIBUTES, ...CUSTOMER_BADGE_ATTRIBUTES, "rating"];
+const CUSTOMER_BADGE_SQL = BADGE_COLUMNS.map((col) => `c.${col}`).join(", ");
+const badgeOf = (row, tierSettings) => ({
+  status: row.customer_status,
+  ...buildTierDecoration(row, tierSettings),
+  ...buildBadgeFigures(row),
+});
+const withoutBadgeColumns = (row) =>
+  Object.fromEntries(Object.entries(row).filter(([k]) => k !== "customer_status" && !BADGE_COLUMNS.includes(k)));
 
 // ============================================================================
 // WIDGET CATALOG — source of truth for all available widgets (code-defined,
@@ -111,6 +129,13 @@ export const WIDGET_CATALOG = [
     display_name: "Equipment Not Returned",
     description: "Open invoices with rental equipment still out",
     required_permission: null,
+    default_w: 6, default_h: 4, min_w: 3, min_h: 3,
+  },
+  {
+    widget_key: "revenue_by_tier",
+    display_name: "Revenue by Customer Tier",
+    description: "Customer count, revenue share, and unpaid balance across customer tiers",
+    required_permission: "customer:view",
     default_w: 6, default_h: 4, min_w: 3, min_h: 3,
   },
 ];
@@ -288,11 +313,14 @@ export const getReturnsDueToday = async (models, { warehouseId } = {}) => {
     `SELECT
       il.line_id,
       i.invoice_id,
+      c.customer_id,
       c.first_name,
       c.last_name,
       c.company_name,
       c.customer_type,
       c.phone_number,
+      c.status AS customer_status,
+      ${CUSTOMER_BADGE_SQL},
       e.equipment_name,
       il.expected_return_date,
       ${unitsOutExpr("il")} AS borrow_quantity,
@@ -315,7 +343,9 @@ export const getReturnsDueToday = async (models, { warehouseId } = {}) => {
 
   const overdueCount = rows.filter((r) => parseInt(r.days_overdue) > 0).length;
 
-  return { items: rows, total: rows.length, overdueCount };
+  const tierSettings = await getTierSettings(models);
+  const items = rows.map((r) => ({ ...withoutBadgeColumns(r), badge: badgeOf(r, tierSettings) }));
+  return { items, total: rows.length, overdueCount };
 };
 
 // ============================================================================
@@ -525,6 +555,8 @@ export const getOpenInvoices = async (models, params = {}) => {
       c.company_name,
       c.customer_type,
       c.phone_number,
+      c.status AS customer_status,
+      ${CUSTOMER_BADGE_SQL},
       ${liveTotalExpr("i")} AS live_total,
       COALESCE(p.total_paid, 0) AS paid,
       ${owedExpr("i", "p.total_paid")} AS owed,
@@ -571,6 +603,7 @@ export const getOpenInvoices = async (models, params = {}) => {
     },
   );
 
+  const tierSettings = await getTierSettings(models);
   const normalized = (rawRows || [])
     .map((r) => {
       const owed = round2(Math.max(0, Number(r.owed) || 0));
@@ -591,6 +624,7 @@ export const getOpenInvoices = async (models, params = {}) => {
           customer_id: Number(r.customer_id),
           name: customerName,
           phone_number: r.phone_number || null,
+          badge: badgeOf(r, tierSettings),
         },
         live_total: round2(Number(r.live_total) || 0),
         paid: round2(Number(r.paid) || 0),

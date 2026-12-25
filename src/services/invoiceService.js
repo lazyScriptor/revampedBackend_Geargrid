@@ -6,6 +6,12 @@ import { getRentalDaySettings } from "./rentalDaySettingsService.js";
 import { liveTotalOf, owedAmount } from "../utils/invoiceBalance.js";
 import { lineAccrual, refreshAccruals } from "./accrualService.js";
 import { touchCustomerBrief } from "./customerBriefService.js";
+import {
+  CUSTOMER_TIER_ATTRIBUTES,
+  decorateCustomerWithTier,
+  getTierSettings,
+  scheduleCustomerTierEvaluation,
+} from "../modules/tiers/index.js";
 import { notifyEvent } from "./pushEventService.js";
 import { isUserAdmin, userHasPermission } from "./userService.js";
 import { createSaleBillLinesAndTotals, ensureWalkInCustomer, fromCents, toCents } from "../modules/retail/index.js";
@@ -263,6 +269,7 @@ export const createDispatchInvoice = async (models, payload, userId) => {
       );
 
       await touchCustomerBrief(models, customer.customer_id, { transaction: t });
+      scheduleCustomerTierEvaluation(models, customer.customer_id, { transaction: t });
       return bill;
     });
 
@@ -569,6 +576,7 @@ export const createDispatchInvoice = async (models, payload, userId) => {
     // A bill entered for an earlier date may already be running extra days.
     await refreshAccruals(models, { invoiceIds: [newInvoice.invoice_id], transaction: t });
     await touchCustomerBrief(models, customer_id, { transaction: t });
+    scheduleCustomerTierEvaluation(models, customer_id, { transaction: t });
 
     const now = new Date();
     const todayYmd = dayInShopTz(now);
@@ -714,7 +722,7 @@ export const getAllInvoices = async (models, queryParams) => {
   else if (queryParams.status) whereClause.status = queryParams.status;
   if (queryParams.bill_kind) whereClause.bill_kind = queryParams.bill_kind;
 
-  const [countsResult, findResult] = await Promise.all([
+  const [countsResult, findResult, tierSettings] = await Promise.all([
     Promise.all([
       models.Invoice.count(),
       models.Invoice.count({ where: { status: { [Op.in]: OPEN_STATUSES } } }),
@@ -734,7 +742,9 @@ export const getAllInvoices = async (models, queryParams) => {
             "company_name",
             "customer_type",
             "phone_number",
+            "rating",
             "is_id_retained_currently",
+            ...CUSTOMER_TIER_ATTRIBUTES,
           ],
         },
         {
@@ -746,6 +756,8 @@ export const getAllInvoices = async (models, queryParams) => {
             "last_name",
             "company_name",
             "customer_type",
+            "rating",
+            ...CUSTOMER_TIER_ATTRIBUTES,
           ],
           required: false,
         },
@@ -793,6 +805,16 @@ export const getAllInvoices = async (models, queryParams) => {
     const sold = (row.SaleLines || []).filter((l) => l.status !== "voided").length;
     if (typeof row.setDataValue === "function") row.setDataValue("items_sold_count", sold);
     else row.items_sold_count = sold;
+    if (row.Customer) {
+      const decorated = decorateCustomerWithTier(row.Customer, tierSettings);
+      if (typeof row.setDataValue === "function") row.setDataValue("Customer", decorated);
+      else row.Customer = decorated;
+    }
+    if (row.OnBehalfOfCustomer) {
+      const decoratedBehalf = decorateCustomerWithTier(row.OnBehalfOfCustomer, tierSettings);
+      if (typeof row.setDataValue === "function") row.setDataValue("OnBehalfOfCustomer", decoratedBehalf);
+      else row.OnBehalfOfCustomer = decoratedBehalf;
+    }
   }
 
   return {
@@ -810,22 +832,25 @@ export const getAllInvoices = async (models, queryParams) => {
 export const getInvoiceById = async (models, invoiceId) => {
   // One invoice is cheap to bring up to the minute, so the detail view is always exact.
   await refreshAccruals(models, { invoiceIds: [invoiceId] });
-  const invoice = await models.Invoice.findByPk(invoiceId, {
-    include: [
-      { model: models.Customer },
-      {
-        model: models.Customer,
-        as: "OnBehalfOfCustomer",
-        attributes: [
-          "customer_id",
-          "first_name",
-          "last_name",
-          "company_name",
-          "customer_type",
-          "phone_number",
-        ],
-        required: false,
-      },
+  const [invoice, tierSettings] = await Promise.all([
+    models.Invoice.findByPk(invoiceId, {
+      include: [
+        { model: models.Customer },
+        {
+          model: models.Customer,
+          as: "OnBehalfOfCustomer",
+          attributes: [
+            "customer_id",
+            "first_name",
+            "last_name",
+            "company_name",
+            "customer_type",
+            "phone_number",
+            "rating",
+            ...CUSTOMER_TIER_ATTRIBUTES,
+          ],
+          required: false,
+        },
       // Each list is fetched on its own (separate: true). Joined together, lines x sale lines x
       // payments x history multiplied into hundreds of rows per bill and made opening a bill slow.
       {
@@ -861,7 +886,9 @@ export const getInvoiceById = async (models, invoiceId) => {
       // who issued the bill: the cashier named on receipts (read by Invoice.toJSON as `issued_by`)
       ...(models.User ? [{ model: models.User, attributes: ["user_id", "first_name", "last_name", "username"], required: false }] : []),
     ],
-  });
+    }),
+    getTierSettings(models),
+  ]);
 
   if (!invoice) throw new AppError("Invoice not found", 404);
   // `Payments` is money that counts: every screen and printed bill adds it up. Cancelled payments
@@ -876,6 +903,16 @@ export const getInvoiceById = async (models, invoiceId) => {
   if (models.InvoicePrintLog?.count && typeof invoice.setDataValue === "function") {
     const printCount = await models.InvoicePrintLog.count({ where: { invoice_id: invoiceId } }).catch(() => 0);
     invoice.setDataValue("print_count", printCount);
+  }
+  if (invoice.Customer) {
+    const decorated = decorateCustomerWithTier(invoice.Customer, tierSettings);
+    if (typeof invoice.setDataValue === "function") invoice.setDataValue("Customer", decorated);
+    else invoice.Customer = decorated;
+  }
+  if (invoice.OnBehalfOfCustomer) {
+    const decoratedBehalf = decorateCustomerWithTier(invoice.OnBehalfOfCustomer, tierSettings);
+    if (typeof invoice.setDataValue === "function") invoice.setDataValue("OnBehalfOfCustomer", decoratedBehalf);
+    else invoice.OnBehalfOfCustomer = decoratedBehalf;
   }
   const settings = await getCollectionsSettings(models).catch(() => null);
   const rec = settings?.call_recording;
@@ -1250,6 +1287,7 @@ export const executeReturnOnInvoice = async (
     );
 
     await touchCustomerBrief(models, invoice.customer_id, { transaction: t });
+    scheduleCustomerTierEvaluation(models, invoice.customer_id, { transaction: t });
   }
 
   const lateFeeDifference = Math.round((nowLateFees - totalLateFees) * 100) / 100;
@@ -1523,6 +1561,7 @@ export const completeInvoice = async (models, invoiceId, { release_id_card } = {
       { transaction: t },
     );
     await touchCustomerBrief(models, invoice.customer_id, { transaction: t });
+    scheduleCustomerTierEvaluation(models, invoice.customer_id, { transaction: t });
     return invoice;
   });
 
@@ -1541,6 +1580,7 @@ export const reopenInvoice = async (models, invoiceId, userId) =>
       { transaction: t },
     );
     await touchCustomerBrief(models, invoice.customer_id, { transaction: t });
+    scheduleCustomerTierEvaluation(models, invoice.customer_id, { transaction: t });
     await maybeRecordActivity(
       models,
       {
@@ -1634,6 +1674,7 @@ export const addContinuousPayment = async (
     );
 
     await touchCustomerBrief(models, invoice.customer_id, { transaction: t });
+    scheduleCustomerTierEvaluation(models, invoice.customer_id, { transaction: t });
 
     if (is_refund) {
       await maybeRecordActivity(
@@ -1911,6 +1952,7 @@ export const updateInvoiceFees = async (models, invoiceId, payload, userId) => {
     );
 
     await touchCustomerBrief(models, invoice.customer_id, { transaction: t });
+    scheduleCustomerTierEvaluation(models, invoice.customer_id, { transaction: t });
 
     if (discountChanged && newDiscount > 0 && validatedDiscountReason) {
       const printCount = models.InvoicePrintLog?.count

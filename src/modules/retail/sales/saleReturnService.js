@@ -2,6 +2,7 @@ import { Op } from "sequelize";
 import AppError from "../../../utils/AppError.js";
 import { lineNetCents, returnableBaseQty, returnableQty, returnValueCents } from "../../../utils/saleReturnMath.js";
 import { notifyEvent } from "../../../services/pushEventService.js";
+import { scheduleCustomerTierEvaluation } from "../../tiers/index.js";
 import { fromCents, toCents } from "../money.js";
 import { getRetailSettings } from "../retailSettingsService.js";
 import { consumeApprovalToken, recordCounterException } from "../approvalService.js";
@@ -441,6 +442,9 @@ const runReturn = async (models, invoiceId, { lines, settlement, reason, approva
   }
   if (invoice.customer_id && models.Customer?.update) {
     await models.Customer.update({ brief_changed_at: now }, { where: { customer_id: invoice.customer_id }, ...opts });
+  }
+  if (invoice.customer_id) {
+    scheduleCustomerTierEvaluation(models, invoice.customer_id, { transaction });
   }
 
   return {

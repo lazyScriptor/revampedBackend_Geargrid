@@ -1,6 +1,7 @@
 import AppError from "../utils/AppError.js";
 import { getActivitySettings } from "./activitySettingsService.js";
 import { recordActivity } from "./activityService.js";
+import { scheduleCustomerTierEvaluation } from "../modules/tiers/index.js";
 
 const resolveAndValidateReviewTags = async (models, rawTags) => {
   if (rawTags === undefined || rawTags === null) {
@@ -76,6 +77,8 @@ export const recomputeCustomerRating = async (models, customerId, transaction) =
     { rating: next, brief_changed_at: new Date() },
     { where: { customer_id: customerId }, transaction },
   );
+  // Keeps "rated or not" on the customer badge current.
+  scheduleCustomerTierEvaluation(models, customerId, { transaction });
   return next;
 };
 

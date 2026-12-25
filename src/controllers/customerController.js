@@ -8,18 +8,29 @@ const getModels = (req) => {
   return initTenantModels(connection);
 };
 
+const resolveReqLang = (req) => {
+  const raw = String(req.query?.lang || req.headers?.["accept-language"] || "en")
+    .trim()
+    .toLowerCase();
+  return raw.startsWith("si") ? "si" : "en";
+};
+
 export const createCustomer = catchAsync(async (req, res, next) => {
   const newCustomer = await customerService.createCustomer(getModels(req), req.body);
   res.status(201).json({ status: 'success', data: { customer: newCustomer } });
 });
 
 export const getCustomers = catchAsync(async (req, res, next) => {
-  const result = await customerService.getAllCustomers(getModels(req), req.query);
+  const result = await customerService.getAllCustomers(getModels(req), req.query, {
+    lang: resolveReqLang(req),
+  });
   res.status(200).json({ status: 'success', data: result });
 });
 
 export const getSingleCustomer = catchAsync(async (req, res, next) => {
-  const customer = await customerService.getCustomerById(getModels(req), req.params.id);
+  const customer = await customerService.getCustomerById(getModels(req), req.params.id, {
+    lang: resolveReqLang(req),
+  });
   res.status(200).json({ status: 'success', data: { customer } });
 });
 
@@ -70,4 +81,36 @@ export const bulkUpdateCustomers = catchAsync(async (req, res, next) => {
 export const getCustomerStats = catchAsync(async (req, res, next) => {
   const stats = await customerService.getCustomerStats(getModels(req));
   res.status(200).json({ status: 'success', data: stats });
+});
+
+export const setCustomerTierOverride = catchAsync(async (req, res) => {
+  const actorUserId = req.user?.userId || req.user?.id || null;
+  const customer = await customerService.setCustomerTierOverride(
+    getModels(req),
+    req.params.id,
+    req.body,
+    actorUserId,
+    { lang: resolveReqLang(req) },
+  );
+  res.status(200).json({ status: 'success', data: { customer } });
+});
+
+export const clearCustomerTierOverride = catchAsync(async (req, res) => {
+  const actorUserId = req.user?.userId || req.user?.id || null;
+  const customer = await customerService.clearCustomerTierOverride(
+    getModels(req),
+    req.params.id,
+    actorUserId,
+    { lang: resolveReqLang(req) },
+  );
+  res.status(200).json({ status: 'success', data: { customer } });
+});
+
+export const getCustomerTierHistory = catchAsync(async (req, res) => {
+  const history = await customerService.getCustomerTierHistory(
+    getModels(req),
+    req.params.id,
+    { lang: resolveReqLang(req) },
+  );
+  res.status(200).json({ status: 'success', data: { history } });
 });
