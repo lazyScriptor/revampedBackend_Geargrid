@@ -6,13 +6,15 @@
 //   • OPENING  — each morning
 //   • CLOSING  — each evening (optional), with what was sent home
 // What the drawer should hold at any moment = the latest count's `left_in_drawer` + every cash
-// movement recorded after it (cash payments and advances in, cash refunds and locker expenses out).
+// movement recorded after it (cash payments and advances in, cash refunds and locker expenses out,
+// and cash people take or bring back: lockerCashService).
 import { Op } from "sequelize";
 import AppError from "../utils/AppError.js";
 import { parseTenantDay } from "../utils/dateRange.js";
 import { pickWhatsAppNumber } from "../utils/whatsappPhone.js";
 import { createNotification } from "./notificationService.js";
 import { createExpense } from "./expenseService.js";
+import { loadMoves } from "./lockerCashService.js";
 import {
   PAYMENT_METHODS,
   isCash,
@@ -87,7 +89,7 @@ export const heldAdvances = (invoices) =>
     .filter((h) => h.held > CENT);
 
 /** Every payment and locker expense after the last count, oldest first. Only cash changes the drawer. */
-export const buildMovements = (payments, expenses, usersById = {}) =>
+export const buildMovements = (payments, expenses, usersById = {}, moves = { byExpense: {}, rows: [] }) =>
   [
     ...payments.map((p) => {
       const amount = money(p.payment_amount);
@@ -115,7 +117,9 @@ export const buildMovements = (payments, expenses, usersById = {}) =>
       category: e.category,
       description: e.description || "",
       by: userName(usersById[e.recorded_by_user_id]),
+      ...moves.byExpense[e.expense_id],
     })),
+    ...moves.rows.map(({ recorded_by_user_id, ...m }) => ({ ...m, by: userName(usersById[recorded_by_user_id]) })),
   ].sort((a, b) => new Date(a.at).getTime() - new Date(b.at).getTime());
 
 export const drawerChange = (movements) => money(movements.reduce((s, m) => s + (m.in_drawer ? m.amount : 0), 0));
@@ -158,7 +162,7 @@ const loadHeld = async (models, { transaction } = {}) => {
   return heldAdvances(invoices.map((i) => i.toJSON()));
 };
 
-const loadMovements = async (models, since) => {
+const loadMovements = async (models, since, viewer) => {
   const payments = await models.Payment.findAll({
     where: { is_voided: false, payment_date: { [Op.gt]: since } },
     include: [
@@ -174,7 +178,8 @@ const loadMovements = async (models, since) => {
     where: { paid_from_locker: true, createdAt: { [Op.gt]: since } },
     attributes: ["expense_id", "amount", "category", "description", "createdAt", "recorded_by_user_id"],
   });
-  const userIds = [...new Set([...payments.map((p) => p.received_by_user_id), ...expenses.map((e) => e.recorded_by_user_id)].filter(Boolean))];
+  const moves = await loadMoves(models, since, viewer);
+  const userIds = [...new Set([...payments.map((p) => p.received_by_user_id), ...[...expenses, ...moves.rows].map((e) => e.recorded_by_user_id)].filter(Boolean))];
   const users = userIds.length
     ? await models.User.findAll({ where: { user_id: userIds }, attributes: ["user_id", "first_name", "last_name"] })
     : [];
@@ -183,6 +188,7 @@ const loadMovements = async (models, since) => {
     payments.map((p) => p.toJSON()),
     expenses.map((e) => e.toJSON()),
     usersById,
+    moves,
   );
 };
 
@@ -228,7 +234,7 @@ const notifyOwners = async (models, actorUserId, notification) => {
 
 // ─── status ──────────────────────────────────────────────────────────────────
 
-export const getStatus = async (models, { now = new Date() } = {}) => {
+export const getStatus = async (models, { now = new Date(), viewer } = {}) => {
   const tz = await shopTz(models);
   const today = dayInTz(now, tz);
   const [float, last, held] = await Promise.all([getFloat(models), lastCount(models), loadHeld(models)]);
@@ -239,7 +245,7 @@ export const getStatus = async (models, { now = new Date() } = {}) => {
   });
 
   const since = last ? last.counted_at : parseTenantDay(today, tz).start;
-  const movements = await loadMovements(models, since);
+  const movements = await loadMovements(models, since, viewer);
   const change = drawerChange(movements);
   const expected = last ? money(Number(last.left_in_drawer) + change) : null;
   const heldTotal = money(held.reduce((s, h) => s + h.held, 0));

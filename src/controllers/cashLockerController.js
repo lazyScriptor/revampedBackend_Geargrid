@@ -1,10 +1,13 @@
 import * as locker from "../services/cashLockerService.js";
+import * as cash from "../services/lockerCashService.js";
 import { getCachedTenantConnection } from "../config/database.js";
 import { initTenantModels } from "../models/index.js";
 import catchAsync from "../utils/catchAsync.js";
 
 const getModels = (req) => initTenantModels(getCachedTenantConnection(req.user.tenantDbName));
 const ok = (res, data, code = 200) => res.status(code).json({ status: "success", data });
+
+const canManage = (req) => !!req.effectivePermissions?.has("locker:manage");
 
 const actorLabel = async (models, userId) => {
   const u = await models.User.findByPk(userId, { attributes: ["first_name", "last_name", "username"] });
@@ -13,7 +16,7 @@ const actorLabel = async (models, userId) => {
 
 // GET /locker/status
 export const getStatus = catchAsync(async (req, res) => {
-  ok(res, await locker.getStatus(getModels(req)));
+  ok(res, await locker.getStatus(getModels(req), { viewer: { userId: req.user.userId, canManage: canManage(req) } }));
 });
 
 // POST /locker/opening  { amount, reason? }
@@ -69,4 +72,37 @@ export const setFloat = catchAsync(async (req, res) => {
 // PATCH /locker/invoices/:id/advance-at-home  { at_home }
 export const setAdvanceAtHome = catchAsync(async (req, res) => {
   ok(res, await locker.setAdvanceAtHome(getModels(req), { invoiceId: req.params.id, atHome: req.body?.at_home }));
+});
+
+// ── big buttons ──────────────────────────────────────────────────────────────
+
+// GET /locker/tiles
+export const listTiles = catchAsync(async (req, res) => {
+  ok(res, await cash.listTiles(getModels(req), { canManage: canManage(req) }));
+});
+
+// POST /locker/tiles  { kind, name, photo? }
+export const createTile = catchAsync(async (req, res) => {
+  ok(res, await cash.createTile(getModels(req), req.body || {}), 201);
+});
+
+// PATCH /locker/tiles/:id  { name?, photo?, is_hidden? }
+export const updateTile = catchAsync(async (req, res) => {
+  ok(res, await cash.updateTile(getModels(req), req.params.id, req.body || {}));
+});
+
+// GET /locker/tiles/:id/moves
+export const listTileMoves = catchAsync(async (req, res) => {
+  ok(res, await cash.listTileMoves(getModels(req), { tileId: req.params.id, limit: req.query.limit }));
+});
+
+// POST /locker/moves  { tile_id, direction: "OUT" | "IN", amount, note? }
+export const recordMove = catchAsync(async (req, res) => {
+  const { tile_id, direction, amount, note } = req.body || {};
+  ok(res, await cash.recordMove(getModels(req), { tile_id, direction, amount, note, userId: req.user.userId }), 201);
+});
+
+// POST /locker/moves/:id/cancel
+export const cancelMove = catchAsync(async (req, res) => {
+  ok(res, await cash.cancelMove(getModels(req), { moveId: req.params.id, userId: req.user.userId, canManage: canManage(req) }));
 });

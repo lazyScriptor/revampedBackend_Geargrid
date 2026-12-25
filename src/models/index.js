@@ -27,6 +27,8 @@ import WhatsappMessageLogFactory from "./WhatsappMessageLog.js";
 import WhatsappTemplateFactory from "./WhatsappTemplate.js";
 import PhotoRequestFactory from "./PhotoRequest.js";
 import CashLockerCountFactory from "./CashLockerCount.js";
+import LockerTileFactory from "./LockerTile.js";
+import LockerCashMoveFactory from "./LockerCashMove.js";
 import CustomerPhoneFactory from "./CustomerPhone.js";
 import PhoneContactFactory from "./PhoneContact.js";
 import PushPreferenceFactory from "./PushPreference.js";
@@ -106,6 +108,8 @@ const buildTenantModels = (tenantConnection) => {
   const WhatsappTemplate = WhatsappTemplateFactory(tenantConnection);
   const PhotoRequest = PhotoRequestFactory(tenantConnection);
   const CashLockerCount = CashLockerCountFactory(tenantConnection);
+  const LockerTile = LockerTileFactory(tenantConnection);
+  const LockerCashMove = LockerCashMoveFactory(tenantConnection);
   const CustomerPhone = CustomerPhoneFactory(tenantConnection);
   const PhoneContact = PhoneContactFactory(tenantConnection);
   const PushPreference = PushPreferenceFactory(tenantConnection);
@@ -345,6 +349,7 @@ const buildTenantModels = (tenantConnection) => {
   // ── Cash locker ──
   CashLockerCount.belongsTo(User, { as: "CountedBy", foreignKey: "counted_by_user_id" });
   CashLockerCount.belongsTo(User, { as: "ReviewedBy", foreignKey: "reviewed_by_user_id" });
+  LockerCashMove.belongsTo(User, { as: "RecordedBy", foreignKey: "recorded_by_user_id", constraints: false });
 
   // ── Retail POS foundations (R0): counter exceptions & approvals ──
   CounterException.belongsTo(User, { as: "Requester", foreignKey: "requested_by" });
@@ -469,6 +474,8 @@ const buildTenantModels = (tenantConnection) => {
     WhatsappTemplate,
     PhotoRequest,
     CashLockerCount,
+    LockerTile,
+    LockerCashMove,
     CustomerPhone,
     PhoneContact,
     PushPreference,

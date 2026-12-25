@@ -45,20 +45,21 @@ const clean = (payload, { partial = false } = {}) => {
   return out;
 };
 
-const audit = (models, expense_id, action, actorUserId, snapshot, transaction) =>
+export const auditExpense = (models, expense_id, action, actorUserId, snapshot, transaction) =>
   models.ExpenseAudit.create({ expense_id, action, actor_user_id: actorUserId ?? null, snapshot }, { transaction });
 
 // --- CREATE ---
-export const createExpense = async (models, payload, userId) => {
+export const createExpense = async (models, payload, userId, { transaction } = {}) => {
   const data = clean(payload);
-  return models.sequelize.transaction(async (t) => {
+  const save = async (t) => {
     const expense = await models.Expense.create(
       { ...data, date: data.date || new Date(), recorded_by_user_id: userId, warehouse_id: data.warehouse_id ?? null },
       { transaction: t },
     );
-    await audit(models, expense.expense_id, "CREATED", userId, expense.toJSON(), t);
+    await auditExpense(models, expense.expense_id, "CREATED", userId, expense.toJSON(), t);
     return expense;
-  });
+  };
+  return transaction ? save(transaction) : models.sequelize.transaction(save);
 };
 
 // --- GET ALL (Paginated + Filtered) ---
@@ -111,7 +112,7 @@ export const updateExpense = async (models, expenseId, payload, userId) => {
     if (!expense) throw new AppError("Expense record not found.", 404);
     const before = expense.toJSON();
     await expense.update(data, { transaction: t });
-    await audit(models, expense.expense_id, "UPDATED", userId, { before, after: expense.toJSON() }, t);
+    await auditExpense(models, expense.expense_id, "UPDATED", userId, { before, after: expense.toJSON() }, t);
     return expense;
   });
 };
@@ -121,7 +122,7 @@ export const deleteExpense = async (models, expenseId, userId) => {
   return models.sequelize.transaction(async (t) => {
     const expense = await models.Expense.findByPk(expenseId, { transaction: t, lock: t.LOCK.UPDATE });
     if (!expense) throw new AppError("Expense record not found.", 404);
-    await audit(models, expense.expense_id, "DELETED", userId, expense.toJSON(), t);
+    await auditExpense(models, expense.expense_id, "DELETED", userId, expense.toJSON(), t);
     await expense.destroy({ transaction: t });
     return true;
   });
