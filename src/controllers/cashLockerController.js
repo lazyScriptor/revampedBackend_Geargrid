@@ -7,7 +7,8 @@ import catchAsync from "../utils/catchAsync.js";
 const getModels = (req) => initTenantModels(getCachedTenantConnection(req.user.tenantDbName));
 const ok = (res, data, code = 200) => res.status(code).json({ status: "success", data });
 
-const canManage = (req) => !!req.effectivePermissions?.has("locker:manage");
+// Administrators carry the wildcard instead of each permission.
+const canManage = (req) => ["*", "locker:manage"].some((p) => req.effectivePermissions?.has(p));
 
 const actorLabel = async (models, userId) => {
   const u = await models.User.findByPk(userId, { attributes: ["first_name", "last_name", "username"] });
