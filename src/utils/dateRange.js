@@ -38,14 +38,17 @@ const getTimezoneOffsetMinutes = (tz, date) => {
 
 // Returns the YYYY-MM-DD of "now" in the given tenant timezone.
 // 'en-CA' locale formats as ISO-style YYYY-MM-DD which is convenient to slice.
-export const tenantTodayYmd = (tenantTz = DEFAULT_TZ) => {
+export const tenantTodayYmd = (tenantTz = DEFAULT_TZ) => ymdInTz(new Date(), tenantTz);
+
+// The YYYY-MM-DD of any moment in the given tenant timezone.
+export const ymdInTz = (date, tenantTz = DEFAULT_TZ) => {
   const formatter = new Intl.DateTimeFormat("en-CA", {
     timeZone: tenantTz,
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
   });
-  return formatter.format(new Date());
+  return formatter.format(date);
 };
 
 // Returns the YYYY-MM-DD of N days before "today" in the tenant timezone.

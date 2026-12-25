@@ -54,6 +54,7 @@ export const getUtilizationSparkline = catchAsync(async (req, res) => {
   const { warehouseId } = req.query;
   const data = await dashboardService.getUtilizationSparkline(getModels(req), {
     warehouseId: warehouseId ? parseInt(warehouseId) : null,
+    tenantTz: resolveTenantTz(req),
   });
   res.status(200).json({ status: "success", data });
 });

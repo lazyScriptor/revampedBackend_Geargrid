@@ -1,6 +1,7 @@
 import { Op, fn, col, QueryTypes } from "sequelize";
 import * as reportService from "./reportService.js";
-import { tenantTodayYmd, tenantNDaysAgoYmd } from "../utils/dateRange.js";
+import { tenantTodayYmd, tenantNDaysAgoYmd, ymdInTz } from "../utils/dateRange.js";
+import { unitsInUsePerDay } from "../utils/fleetUse.js";
 import {
   OPEN_INVOICE_STATUSES_SQL,
   PAID_PER_INVOICE_SQL,
@@ -228,46 +229,55 @@ export const getKPIs = async (models, filters = {}) => {
 // ============================================================================
 // 4. UTILIZATION SPARKLINE — 7-day fleet utilization %
 // ============================================================================
-export const getUtilizationSparkline = async (models, { warehouseId } = {}) => {
+export const getUtilizationSparkline = async (models, { warehouseId, tenantTz } = {}) => {
   const totalOwnedResult = await models.Equipment.sum("total_owned_qty", {
     where: { is_archived: false, ...(warehouseId ? { warehouse_id: warehouseId } : {}) },
   });
-  const totalOwned = parseInt(totalOwnedResult) || 1;
+  const totalOwned = parseInt(totalOwnedResult) || 0;
 
-  const days = [];
-  for (let i = 6; i >= 0; i--) {
-    const d = new Date();
-    d.setDate(d.getDate() - i);
-    days.push(d.toISOString().split("T")[0]);
-  }
+  const days = [6, 5, 4, 3, 2, 1, 0].map((n) => tenantNDaysAgoYmd(tenantTz, n));
+  const replacements = { from: days[0], today: days[6], ...(warehouseId && { warehouseId }) };
 
-  const sparklineData = await Promise.all(
-    days.map(async (day) => {
-      const [result] = await models.sequelize.query(
-        `SELECT COALESCE(SUM(il.borrow_quantity), 0) AS rented_qty
-         FROM INVOICE_LINES il
-         JOIN INVOICES i ON i.invoice_id = il.invoice_id AND i.is_deleted = 0
-         WHERE il.line_status = 'Active'
-           AND il.borrow_date <= :day
-           AND (
-             il.actual_return_date >= :day
-             OR (il.actual_return_date IS NULL AND (il.track_overdue = 0 OR il.expected_return_date >= :day))
-           )
-           ${warehouseId ? "AND EXISTS (SELECT 1 FROM EQUIPMENT e WHERE e.equipment_id = il.equipment_id AND e.warehouse_id = :warehouseId)" : ""}`,
-        {
-          replacements: { day, ...(warehouseId && { warehouseId }) },
-          type: models.sequelize.constructor.QueryTypes.SELECT,
-        },
-      );
-      const rented = parseInt(result.rented_qty) || 0;
-      const utilization = Math.min(100, Math.round((rented / totalOwned) * 100));
-      return { date: day, rented, utilization };
-    }),
+  // Lines still out, or that came back inside the week.
+  const lines = await models.sequelize.query(
+    `SELECT il.line_id, il.invoice_id, il.equipment_id, il.borrow_quantity, il.good_returned_qty, il.defective_returned_qty,
+            DATE_FORMAT(il.borrow_date, '%Y-%m-%d') AS borrow_date,
+            DATE_FORMAT(il.actual_return_date, '%Y-%m-%d') AS actual_return_date,
+            e.total_owned_qty
+     FROM INVOICE_LINES il
+     JOIN INVOICES i ON i.invoice_id = il.invoice_id AND i.is_deleted = 0
+     JOIN EQUIPMENT e ON e.equipment_id = il.equipment_id AND e.is_archived = 0
+     WHERE il.borrow_date <= :today
+       AND (${lineStillOutSql("il")} OR il.actual_return_date >= :from)
+       ${warehouseId ? "AND e.warehouse_id = :warehouseId" : ""}`,
+    { replacements, type: QueryTypes.SELECT },
   );
 
-  const currentRate = sparklineData[sparklineData.length - 1]?.utilization ?? 0;
+  // Only lines of several units can have come back on more than one day.
+  const inParts = lines.filter(
+    (l) => l.borrow_quantity > 1 && l.actual_return_date && Number(l.good_returned_qty) + Number(l.defective_returned_qty) > 0,
+  );
+  const traces = inParts.length
+    ? await models.sequelize.query(
+        // Returns made on the Settle page keep the chosen day on the settlement, not in the trace.
+        `SELECT t.state_payload, COALESCE(s.return_date, t.occurred_at) AS occurred_at
+         FROM INVOICE_TRACE t
+         LEFT JOIN CUSTOMER_SETTLEMENTS s
+           ON s.settlement_id = CAST(JSON_UNQUOTE(JSON_EXTRACT(t.state_payload, '$.settlement_id')) AS UNSIGNED)
+         WHERE t.event_action = 'RETURN_PROCESSED' AND t.invoice_id IN (:invoiceIds)
+         ORDER BY t.occurred_at, t.trace_id`,
+        { replacements: { invoiceIds: [...new Set(inParts.map((l) => l.invoice_id))] }, type: QueryTypes.SELECT },
+      )
+    : [];
 
-  return { sparklineData, currentRate, totalOwned };
+  const toYmd = (date) => ymdInTz(date, tenantTz);
+  const sparklineData = unitsInUsePerDay(lines, traces, days, toYmd).map(({ date, rented }) => ({
+    date,
+    rented,
+    utilization: totalOwned > 0 ? Math.min(100, Math.round((rented / totalOwned) * 100)) : 0,
+  }));
+
+  return { sparklineData, currentRate: sparklineData[6].utilization, totalOwned };
 };
 
 // ============================================================================
