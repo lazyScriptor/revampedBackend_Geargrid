@@ -143,7 +143,7 @@ export const setFloat = async (models, amount) => {
   return { float: money(value) };
 };
 
-const loadHeld = async (models) => {
+const loadHeld = async (models, { transaction } = {}) => {
   const invoices = await models.Invoice.findAll({
     where: { status: { [Op.ne]: "Completed" }, advance_at_home: false, advance_paid: { [Op.gt]: 0 } },
     attributes: ["invoice_id", "status", "issued_date", "advance_paid"],
@@ -153,6 +153,7 @@ const loadHeld = async (models) => {
       { model: models.InvoiceLine, attributes: ["line_id", "line_status"], required: false },
     ],
     order: [["invoice_id", "ASC"]],
+    transaction,
   });
   return heldAdvances(invoices.map((i) => i.toJSON()));
 };
@@ -373,8 +374,9 @@ export const startLocker = async (models, { counted: countedRaw, at_home_invoice
     if (ids.length) {
       await models.Invoice.update({ advance_at_home: true }, { where: { invoice_id: ids }, transaction: t });
     }
-    const status = await getStatus(models, { now });
-    const keep = status.keep;
+    // Read in this transaction: outside it the advances just marked "at home" would still count as held.
+    const [float, tz, held] = await Promise.all([getFloat(models), shopTz(models), loadHeld(models, { transaction: t })]);
+    const keep = money(float + held.reduce((s, h) => s + h.held, 0));
     // Cash above "keep" is income that has not gone home yet; only a shortfall is a difference.
     const difference = money(Math.min(0, counted - keep));
     const note = reason ? String(reason).trim().slice(0, 1000) : "";
@@ -390,7 +392,7 @@ export const startLocker = async (models, { counted: countedRaw, at_home_invoice
     const row = await models.CashLockerCount.create(
       {
         kind: "START",
-        business_date: status.business_date,
+        business_date: dayInTz(now, tz),
         counted_at: now,
         counted_amount: counted,
         expected_amount: keep,
