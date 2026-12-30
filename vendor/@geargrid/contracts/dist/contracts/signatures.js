@@ -65,6 +65,13 @@ export const CreateSignatureRequestContract = {
         checkpoint: SignatureCheckpoint,
         required_roles: z.array(SignatureRole),
         expires_at: ISODate,
+        // Optional so an app that is newer than the server still works.
+        // The counter listens for this request's "signed" message by its id.
+        request_id: PositiveInt.optional(),
+        status: SignatureStatus.optional(),
+        // Signed already when the request is made (the shop's saved signature).
+        auto_signed_roles: z.array(SignatureRole).optional(),
+        pending_roles: z.array(SignatureRole).optional(),
     })),
 };
 // ── GetSignatureSession (PUBLIC, token-authed) ──────────────────────────

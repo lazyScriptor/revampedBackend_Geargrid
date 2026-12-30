@@ -57,6 +57,9 @@ app.use(
       callback(new Error(`CORS: origin "${origin}" is not allowed.`));
     },
     credentials: true,
+    // Browsers ask "may I?" before each save. Without this they ask again every 5 seconds, which
+    // doubles the wait on a phone line.
+    maxAge: 2 * 60 * 60,
   }),
 );
 

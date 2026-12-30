@@ -22,7 +22,29 @@ import { liveTotalOf } from "../utils/invoiceBalance.js";
 
 const UPLOADS_ROOT = path.resolve("uploads");
 const SIGNATURES_SUBDIR = "signatures";
-const MAX_PNG_BYTES = 300 * 1024; // 300 KB; well above anything a canvas needs
+// The app sends the signature trimmed and small (about 20 KB). A phone page opened before that, or a
+// phone showing the "desktop site", sends its whole pad: that is still a good signature, so take it.
+const MAX_PNG_BYTES = 2 * 1024 * 1024;
+
+// Which shop a signing link belongs to, so a signature does not have to look through every shop's
+// database again. Only a shortcut: a link that is not here is looked up as usual.
+const TOKEN_MEMORY_MS = 10 * 60_000;
+const TOKEN_MEMORY_MAX = 500;
+const tokenShops = new Map();
+
+export const rememberTokenShop = (token, tenantDbName) => {
+  if (!token || !tenantDbName) return;
+  if (tokenShops.size >= TOKEN_MEMORY_MAX) tokenShops.delete(tokenShops.keys().next().value);
+  tokenShops.set(token, { tenantDbName, until: Date.now() + TOKEN_MEMORY_MS });
+};
+
+export const shopOfToken = (token) => {
+  const known = tokenShops.get(token);
+  if (!known) return null;
+  if (known.until > Date.now()) return known.tenantDbName;
+  tokenShops.delete(token);
+  return null;
+};
 
 // ── Helpers ──────────────────────────────────────────────────────────────
 
@@ -133,9 +155,12 @@ export const createSignatureRequest = async (
     expires_at,
   });
 
+  rememberTokenShop(token, user?.tenantDbName);
   const autoSigned = await autoSignOperator(models, row, { tenantDbName: user?.tenantDbName });
 
   return {
+    // The counter screen listens for this request's "signed" message by this id.
+    request_id: row.request_id,
     token: row.token,
     sign_path: `/sign/${row.token}`,
     checkpoint: row.checkpoint,

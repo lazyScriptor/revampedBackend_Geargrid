@@ -27,9 +27,17 @@ const resolveTenantModels = (req) =>
 // We need to resolve the tenant from the token alone (no JWT). The token is
 // unique across tenant DBs by probability (24 random bytes). Strategy:
 // iterate active tenants, find the one whose SIGNATURE_REQUESTS table has
-// the token. Cached per-token for the TTL window would be a nice later
-// optimisation; for now the lookup is O(active tenants).
+// the token, and remember it for the next request on the same link.
 const resolveTenantModelsFromToken = async (token) => {
+  const known = signatureService.shopOfToken(token);
+  if (known) {
+    try {
+      return { models: initTenantModels(getCachedTenantConnection(known)), tenantDbName: known };
+    } catch {
+      // Connection gone since then: look it up as usual.
+    }
+  }
+
   const { getMasterModels } = await import("../models/master/index.js");
   const masterModels = getMasterModels();
   const tenants = await masterModels.Tenant.findAll({
@@ -44,7 +52,10 @@ const resolveTenantModelsFromToken = async (token) => {
         where: { token },
         attributes: ["request_id"],
       });
-      if (row) return { models, tenantDbName: tenant.db_name };
+      if (row) {
+        signatureService.rememberTokenShop(token, tenant.db_name);
+        return { models, tenantDbName: tenant.db_name };
+      }
     } catch {
       // Tenant DB offline / unreachable — skip and continue.
     }

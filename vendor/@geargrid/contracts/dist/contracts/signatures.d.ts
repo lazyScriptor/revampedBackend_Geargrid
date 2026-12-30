@@ -41,6 +41,26 @@ export declare const CreateSignatureRequestContract: {
                 WITNESS: "WITNESS";
             }>>;
             expires_at: z.ZodString;
+            request_id: z.ZodOptional<z.ZodCoercedNumber<unknown>>;
+            status: z.ZodOptional<z.ZodEnum<{
+                PENDING: "PENDING";
+                PARTIAL: "PARTIAL";
+                COMPLETED: "COMPLETED";
+                EXPIRED: "EXPIRED";
+                CANCELLED: "CANCELLED";
+            }>>;
+            auto_signed_roles: z.ZodOptional<z.ZodArray<z.ZodEnum<{
+                CUSTOMER: "CUSTOMER";
+                OPERATOR: "OPERATOR";
+                GUARANTOR: "GUARANTOR";
+                WITNESS: "WITNESS";
+            }>>>;
+            pending_roles: z.ZodOptional<z.ZodArray<z.ZodEnum<{
+                CUSTOMER: "CUSTOMER";
+                OPERATOR: "OPERATOR";
+                GUARANTOR: "GUARANTOR";
+                WITNESS: "WITNESS";
+            }>>>;
         }, z.core.$strip>;
     }, z.core.$strip>;
 };

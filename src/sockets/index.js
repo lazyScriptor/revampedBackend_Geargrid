@@ -17,26 +17,29 @@ const parseCookieHeader = (rawCookieHeader) => {
 };
 
 // Verify the JWT during the socket.io handshake.
-// Accepts the token either via the Cookie header (matches HTTP auth) or via
-// `auth.token` payload from the client — both are supported for flexibility.
-const authenticateSocket = (socket, next) => {
+// The token may come in the client's `auth.token` or in the Cookie header (matches HTTP auth).
+// Either can be out of date while the other is good, so the first one that is valid is used.
+export const authenticateSocket = (socket, next) => {
+  const { auth, headers, query } = socket.handshake;
+  let cookieToken;
   try {
-    const cookies = parseCookieHeader(socket.handshake.headers?.cookie);
-    const token =
-      socket.handshake.auth?.token ||
-      cookies.accessToken ||
-      socket.handshake.query?.token;
-
-    if (!token) {
-      return next(new Error("Unauthorized: no access token on handshake"));
-    }
-
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    socket.user = decoded;
-    next();
-  } catch (err) {
-    next(new Error("Unauthorized: invalid or expired token"));
+    cookieToken = parseCookieHeader(headers?.cookie).accessToken;
+  } catch {
+    // A cookie that cannot be read is the same as no cookie.
   }
+  const tokens = [auth?.token, cookieToken, query?.token].filter(Boolean);
+  if (!tokens.length) {
+    return next(new Error("Unauthorized: no access token on handshake"));
+  }
+  for (const token of tokens) {
+    try {
+      socket.user = jwt.verify(token, process.env.JWT_SECRET);
+      return next();
+    } catch {
+      // Try the next one.
+    }
+  }
+  next(new Error("Unauthorized: invalid or expired token"));
 };
 
 export const initSocketServer = (httpServer) => {
