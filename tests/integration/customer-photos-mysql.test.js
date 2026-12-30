@@ -115,6 +115,17 @@ describe.skipIf(!DB_URL)("customer photos, real MySQL", () => {
     expect(photos).toHaveLength(3);
   }, T);
 
+  it("the card reader gets the photos just taken, front first, and only from the person who took them", async () => {
+    const taken = await save(id(30));
+    const photoIds = taken.map((p) => p.photo_id).reverse();
+    const got = await svc.readUnsavedIdPhotos(m, { photoIds, userId });
+    expect(got.map((p) => p.buffer.equals(jpg("30f")))).toEqual([true, false]);
+    expect(got[0].type).toBe("image/jpeg");
+    expect(await svc.readUnsavedIdPhotos(m, { photoIds, userId: userId + 1 })).toEqual([]);
+    await add("P3333333", { photo_ids: photoIds });
+    expect(await svc.readUnsavedIdPhotos(m, { photoIds, userId })).toEqual([]);
+  }, T);
+
   it("the paired phone sends both sides once; the counter then sees them", async () => {
     await expect(svc.createCustomerPhotoRequest(m, { kind: "id", userId })).rejects.toMatchObject({ code: "no_phone" });
     await m.OperatorDevice.create({ user_id: userId, device_id: "phone-1", device_label: "p" });

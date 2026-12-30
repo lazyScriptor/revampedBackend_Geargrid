@@ -6,6 +6,7 @@ import { requirePermission } from "../middlewares/authMiddleware.js";
 import { getCachedTenantConnection } from "../config/database.js";
 import { initTenantModels } from "../models/index.js";
 import { MAX_IMAGE_BYTES, cancelPhotoRequest } from "../services/equipmentPhotoService.js";
+import { getReader, readId, saveReader } from "../services/idReaderService.js";
 import * as photos from "../services/customerPhotoService.js";
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_IMAGE_BYTES, files: photos.MAX_EXTRA_PHOTOS } }).fields([
@@ -29,6 +30,13 @@ const modelsOf = (req) => initTenantModels(getCachedTenantConnection(req.user.te
 const ok = (res, data) => res.status(200).json({ status: "success", data });
 const canAdd = requirePermission("customer:create", "customer:edit");
 const canSee = requirePermission("customer:view");
+
+// Filling the new customer form from the card
+router.get("/id-reader", canAdd, catchAsync(async (req, res) => ok(res, await getReader(modelsOf(req)))));
+router.put("/id-reader", requirePermission("config:manage"), catchAsync(async (req, res) => ok(res, await saveReader(modelsOf(req), req.body))));
+router.post("/read-id", canAdd, catchAsync(async (req, res) => {
+  ok(res, await readId(modelsOf(req), { photoIds: req.body.photo_ids, sample: req.body.sample, userId: req.user.userId }));
+}));
 
 router.post("/photo-requests", canAdd, catchAsync(async (req, res) => {
   ok(res, await photos.createCustomerPhotoRequest(modelsOf(req), { kind: req.body.kind, customerId: req.body.customer_id, label: req.body.label, userId: req.user.userId }));

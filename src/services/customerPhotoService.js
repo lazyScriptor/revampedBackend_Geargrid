@@ -107,6 +107,19 @@ export const openPhoto = async (models, photoId) => {
   return { type: TYPES[row.storage_key.split(".").pop()] || "application/octet-stream", bytes: row.bytes, stream: await storage().getReadStream({ key: row.storage_key }) };
 };
 
+/** The ID photos just taken for a customer who is not saved yet; only for the person who took them. */
+export const readUnsavedIdPhotos = async (models, { photoIds, userId }) => {
+  const ids = (Array.isArray(photoIds) ? photoIds : []).map(Number).filter((n) => Number.isInteger(n) && n > 0).slice(0, 4);
+  if (!ids.length) return [];
+  const rows = await models.CustomerPhoto.findAll({ where: { photo_id: { [Op.in]: ids }, customer_id: null, taken_by_user_id: userId, kind: { [Op.in]: ["id_front", "id_back"] } }, limit: 2 });
+  rows.sort((a, b) => ORDER[a.kind] - ORDER[b.kind]);
+  return Promise.all(rows.map(async (row) => {
+    const chunks = [];
+    for await (const chunk of await storage().getReadStream({ key: row.storage_key })) chunks.push(chunk);
+    return { type: TYPES[row.storage_key.split(".").pop()] || "image/jpeg", buffer: Buffer.concat(chunks) };
+  }));
+};
+
 export const deletePhoto = async (models, photoId) => {
   const row = await models.CustomerPhoto.findByPk(Number(photoId) || 0);
   if (!row) return;
