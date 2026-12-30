@@ -322,7 +322,8 @@ describe("Retail R0 Foundations", () => {
 
       await expect(
         setMyApprovalPin(models, cashier.user_id, { current_password: "wrong", pin: "1234" }),
-      ).rejects.toMatchObject({ statusCode: 401 });
+        // 400, because the app signs the person out on a 401.
+      ).rejects.toMatchObject({ statusCode: 400 });
 
       await expect(
         setMyApprovalPin(models, cashier.user_id, { current_password: "cashierPass1", pin: "12a4" }),

@@ -15,6 +15,10 @@ import {
 } from '../controllers/customerController.js';
 import { protect, requirePermission } from '../middlewares/authMiddleware.js';
 import { freshAccruals } from "../services/accrualService.js";
+import catchAsync from "../utils/catchAsync.js";
+import { getCachedTenantConnection } from "../config/database.js";
+import { initTenantModels } from "../models/index.js";
+import { getCallToday, getNewBillRisk } from "../services/customerRiskService.js";
 import * as settlementController from '../controllers/customerSettlementController.js';
 import { settlementIdempotency } from '../middlewares/settlementIdempotency.js';
 
@@ -51,6 +55,27 @@ router.patch(
   '/bulk',
   requirePermission("customer:bulk_edit", "customer:edit"),
   bulkUpdateCustomers,
+);
+
+const modelsOf = (req) => initTenantModels(getCachedTenantConnection(req.user.tenantDbName));
+
+// Who to call today: late money and machines past their return day (MUST be before /:id)
+router.get(
+  "/call-today",
+  requirePermission("customer:view"),
+  catchAsync(async (req, res) => {
+    res.status(200).json({ status: "success", data: await getCallToday(modelsOf(req)) });
+  }),
+);
+
+// Green, yellow or red for a new bill; ?for= is the person they rent on behalf of
+router.get(
+  "/:id/risk",
+  requirePermission("customer:view", "invoice:create"),
+  catchAsync(async (req, res) => {
+    const data = await getNewBillRisk(modelsOf(req), { customerId: req.params.id, forCustomerId: req.query.for });
+    res.status(200).json({ status: "success", data });
+  }),
 );
 
 // Customer-scoped invoice history and live stats (Total, Active, Completed)

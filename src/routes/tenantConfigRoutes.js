@@ -10,6 +10,7 @@ import {
 } from "../controllers/tenantConfigController.js";
 import * as signatureService from "../services/signatureService.js";
 import * as collectionsSettingsService from "../services/collectionsSettingsService.js";
+import { getRiskSettings, updateRiskSettings } from "../services/customerRiskService.js";
 import { getRentalDaySettings } from "../services/rentalDaySettingsService.js";
 import catchAsync from "../utils/catchAsync.js";
 import { protect, requirePermission } from "../middlewares/authMiddleware.js";
@@ -79,6 +80,21 @@ router
         req.body,
       );
       res.status(200).json({ status: "success", data: settings });
+    }),
+  );
+
+// Who may get a new bill: the colour rules and the return-day question. The counter reads them.
+router
+  .route("/customer-risk")
+  .get(
+    catchAsync(async (req, res) => {
+      res.status(200).json({ status: "success", data: await getRiskSettings(resolveTenantModels(req)) });
+    }),
+  )
+  .put(
+    requirePermission("config:manage"),
+    catchAsync(async (req, res) => {
+      res.status(200).json({ status: "success", data: await updateRiskSettings(resolveTenantModels(req), req.body) });
     }),
   );
 

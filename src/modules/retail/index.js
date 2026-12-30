@@ -18,6 +18,7 @@ export { default as retailRoutes } from "./routes/retailRoutes.js";
 export {
   COUNTER_EXCEPTION_TYPES,
   setMyApprovalPin,
+  verifyApproverPin,
   listApprovers,
   approveHere,
   requestRemoteApproval,

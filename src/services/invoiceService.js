@@ -15,6 +15,7 @@ import {
 import { notifyEvent } from "./pushEventService.js";
 import { isUserAdmin, userHasPermission } from "./userService.js";
 import { createSaleBillLinesAndTotals, ensureWalkInCustomer, fromCents, toCents } from "../modules/retail/index.js";
+import { checkNewBillRisk } from "./customerRiskService.js";
 import { recordActivity, resolveUserActivityVisibility } from "./activityService.js";
 import { validateReason } from "./activitySettingsService.js";
 import { parseJsonField } from "../utils/jsonFields.js";
@@ -133,6 +134,7 @@ export const createDispatchInvoice = async (models, payload, userId) => {
     discount_amount,
     warehouse_id,
     held_document_type,
+    risk_approval,
     effectivePermissions,
   } = payload;
   const heldDoc = normalizeHeldDocumentType(held_document_type);
@@ -336,6 +338,14 @@ export const createDispatchInvoice = async (models, payload, userId) => {
   if (isMixed && (walk_in === true || !customer_id)) {
     throw new AppError("Choose a customer to rent equipment", 422);
   }
+
+  // Late or over-limit customers: refused here too, not only on the screen.
+  const riskAllowed = await checkNewBillRisk(models, {
+    customerId: customer_id,
+    forCustomerId: borrowed_on_behalf_of_customer_id,
+    approval: risk_approval,
+    userId,
+  });
 
   let mixedSoldCount = 0;
   const newInvoice = await models.sequelize.transaction(async (t) => {
@@ -582,6 +592,7 @@ export const createDispatchInvoice = async (models, payload, userId) => {
         state_payload: {
           items,
           fees,
+          ...(riskAllowed ? { risk_allowed: riskAllowed } : {}),
           ...(isMixed ? { bill_kind: "mixed", sale_items_count: mixedSoldCount } : {}),
           ...(issuedDate ? { issued_date: issuedDate.toISOString() } : {}),
         },
@@ -608,7 +619,7 @@ export const createDispatchInvoice = async (models, payload, userId) => {
         actor_user_id: userId,
         amount: grandTotal,
         occurred_at: now,
-        data: { items_count: items.length },
+        data: { items_count: items.length, ...(riskAllowed ? { risk_allowed: riskAllowed } : {}) },
       },
       { transaction: t },
     );

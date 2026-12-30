@@ -203,7 +203,7 @@ export const setMyApprovalPin = async (models, userId, { current_password, pin }
 
   const passwordValid = await bcrypt.compare(current_password, user.password_hash);
   if (!passwordValid) {
-    throw new AppError("Current password is incorrect.", 401);
+    throw new AppError("Current password is incorrect.", 400); // not 401: the app signs out on 401
   }
 
   const pinHash = await bcrypt.hash(pin, 10);
@@ -292,6 +292,62 @@ const lockApproverIfLimitReached = async (models, approver, now) => {
 const resetApproverAttempts = (approver) =>
   approver.update({ pin_failed_count: 0, pin_locked_until: null });
 
+// The approver's PIN or password, with the lock for too many wrong tries. Returns the approver.
+const verifyApprover = async (models, requesterUserId, approverId, { pin, password }, now) => {
+  assertRequesterWithinLimit(requesterUserId, now);
+
+  const { user: approver, allowed } = await userHasApprovalsDecide(models, approverId);
+  if (!approver) {
+    throw new AppError("Approver not found or inactive.", 404);
+  }
+  if (!allowed) {
+    throw new AppError("Selected user does not have permission to approve exceptions.", 403);
+  }
+
+  const hasPin = pin !== undefined;
+  if (hasPin && !approver.approval_pin_hash) {
+    throw new AppError("Approver has not configured an approval PIN.", 400);
+  }
+
+  // Count the attempt first (see reserveApproverAttempt), for the approver and for the requester.
+  recordRequesterFailure(requesterUserId, now);
+  if (!(await reserveApproverAttempt(models, approver, now))) {
+    throw new AppError(
+      "Approvals for this manager are temporarily locked after too many failed attempts.",
+      423,
+    );
+  }
+
+  const valid = hasPin
+    ? await bcrypt.compare(String(pin), approver.approval_pin_hash)
+    : await bcrypt.compare(String(password), approver.password_hash);
+  if (!valid) {
+    await lockApproverIfLimitReached(models, approver, now);
+    throw new AppError(hasPin ? "Invalid approval PIN." : "Invalid approver password.", 401);
+  }
+  forgetRequesterAttempt(requesterUserId);
+  await resetApproverAttempts(approver);
+  return approver;
+};
+
+/**
+ * The owner's code typed at the counter for one bill. Only the PIN counts, never the password: many
+ * shops bill from the owner's own login, so the password is known at the counter. For the same
+ * reason the approver may be the signed-in user.
+ */
+export const verifyApproverPin = async (models, requesterUserId, approverUserId, pin, { now = new Date() } = {}) => {
+  const approverId = Number(approverUserId);
+  if (!Number.isInteger(approverId) || approverId <= 0) throw new AppError("approver_user_id is required.", 400);
+  if (!PIN_RE.test(String(pin))) throw new AppError("Approval PIN must be 4 to 6 digits.", 400);
+  try {
+    return await verifyApprover(models, requesterUserId, approverId, { pin }, now);
+  } catch (err) {
+    // The app signs the cashier out on a 401; a mistyped code must not do that.
+    if (err?.statusCode === 401) throw new AppError("Wrong code.", 403, "wrong_code");
+    throw err;
+  }
+};
+
 export const approveHere = async (
   models,
   requesterUserId,
@@ -335,38 +391,7 @@ export const approveHere = async (
     throw new AppError("Password approval is disabled; use PIN.", 400);
   }
 
-  assertRequesterWithinLimit(requesterUserId, now);
-
-  const { user: approver, allowed } = await userHasApprovalsDecide(models, approverId);
-  if (!approver) {
-    throw new AppError("Approver not found or inactive.", 404);
-  }
-  if (!allowed) {
-    throw new AppError("Selected user does not have permission to approve exceptions.", 403);
-  }
-
-  if (hasPin && !approver.approval_pin_hash) {
-    throw new AppError("Approver has not configured an approval PIN.", 400);
-  }
-
-  // Count the attempt first (see reserveApproverAttempt), for the approver and for the requester.
-  recordRequesterFailure(requesterUserId, now);
-  if (!(await reserveApproverAttempt(models, approver, now))) {
-    throw new AppError(
-      "Approvals for this manager are temporarily locked after too many failed attempts.",
-      423,
-    );
-  }
-
-  const valid = hasPin
-    ? await bcrypt.compare(String(pin), approver.approval_pin_hash)
-    : await bcrypt.compare(String(password), approver.password_hash);
-  if (!valid) {
-    await lockApproverIfLimitReached(models, approver, now);
-    throw new AppError(hasPin ? "Invalid approval PIN." : "Invalid approver password.", 401);
-  }
-  forgetRequesterAttempt(requesterUserId);
-  await resetApproverAttempts(approver);
+  const approver = await verifyApprover(models, requesterUserId, approverId, hasPin ? { pin } : { password }, now);
 
   return runInTransaction(models, async (transaction) => {
     const opts = transaction ? { transaction } : {};

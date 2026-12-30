@@ -164,8 +164,8 @@ export const buildEventSentence = (type, { invoice_id, amount, data = {}, custom
   switch (type) {
     case "invoice_created":
       return {
-        en: joinParts([`New bill ${amtStr}`.trim(), cust, staff]),
-        si: joinParts([`නව බිල්පත ${amtStr}`.trim(), cust, staff]),
+        en: joinParts([`New bill ${amtStr}`.trim(), cust, staff, data?.risk_allowed ? `Late customer, allowed by ${data.risk_allowed.approved_by_name}` : ""]),
+        si: joinParts([`නව බිල්පත ${amtStr}`.trim(), cust, staff, data?.risk_allowed ? `පරක්කු කෙනෙක්, ඉඩ දුන්නේ ${data.risk_allowed.approved_by_name}` : ""]),
       };
     case "backdated_bill": {
       const days = Number(data?.days_back || 0);
