@@ -213,6 +213,17 @@ const saveRows = async (models, rows, t) => {
     }
     if (errors.length) return { saved: false, errors };
 
+    // Machines passing numbers between them (EQ-003 becomes EQ-004 and so on): free those numbers
+    // first, or the database refuses the first one because the next still holds it.
+    const wantedBy = new Map(prepared.map((p) => [p.values.serial_number.toLowerCase(), p.id]));
+    const passingOn = prepared
+      .filter((p) => {
+        const now = String(byId.get(p.id)?.serial_number ?? "").toLowerCase();
+        return p.id && now && wantedBy.has(now) && wantedBy.get(now) !== p.id;
+      })
+      .map((p) => p.id);
+    if (passingOn.length) await models.Equipment.update({ serial_number: null }, { where: { equipment_id: { [Op.in]: passingOn } }, transaction: t });
+
     const saved = [];
     for (const p of prepared) {
       if (p.id) {
