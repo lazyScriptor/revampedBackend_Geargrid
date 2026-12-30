@@ -118,9 +118,13 @@ export const resetEquipmentImage = async (models, { tenantDbName, equipmentId })
 
 // ── Phone photo requests ────────────────────────────────────────────────
 
-const requestView = (row, equipment) => ({
+export const requestView = (row, equipment) => ({
   token: row.token,
-  status: row.status,
+  kind: row.kind || "equipment",
+  label: row.label || null,
+  customer_id: row.customer_id || null,
+  // Taken by the phone but still being written: not ready yet.
+  status: row.status === "COMPLETED" && !row.completed_at ? "PENDING" : row.status,
   equipment_id: row.equipment_id,
   image_url: row.image_url || null,
   expires_at: row.expires_at,
@@ -165,7 +169,7 @@ export const createPhotoRequest = async (models, { equipmentId, userId }) => {
   return requestView(row);
 };
 
-const findOwnRequest = async (models, token, userId) => {
+export const findOwnRequest = async (models, token, userId) => {
   const row = await models.PhotoRequest.findOne({ where: { token: String(token || ""), requested_by_user_id: userId } });
   if (!row) throw new AppError("Photo request not found.", 404);
   return expireIfDue(row);
@@ -181,7 +185,7 @@ export const cancelPhotoRequest = async (models, { token, userId }) => {
 
 // ── Phone side (public, authorised by device_id + token) ────────────────
 
-const resolveDevice = async (masterModels, deviceId) => {
+export const resolveDevice = async (masterModels, deviceId) => {
   const status = await getDeviceStatus(masterModels, deviceId);
   if (!status.paired) throw new AppError("This phone is not paired any more.", 404);
   const models = initTenantModels(getCachedTenantConnection(status.tenant_db_name));
@@ -205,7 +209,7 @@ export const listPendingPhotoRequestsForDevice = async (masterModels, deviceId) 
   return { pending: rows.map((r) => requestView(r, r.Equipment)) };
 };
 
-const findDeviceRequest = async (models, operatorUserId, token) => {
+export const findDeviceRequest = async (models, operatorUserId, token) => {
   const row = await models.PhotoRequest.findOne({
     where: { token: String(token || ""), requested_by_user_id: operatorUserId },
     include: [{ model: models.Equipment, attributes: EQUIPMENT_ATTRS }],
@@ -223,6 +227,7 @@ export const getPhotoRequestForDevice = async (masterModels, deviceId, token) =>
 export const submitPhotoFromDevice = async (masterModels, deviceId, token, buffer) => {
   const { status, models } = await resolveDevice(masterModels, deviceId);
   const row = await findDeviceRequest(models, status.operator.user_id, token);
+  if (row.kind && row.kind !== "equipment") throw new AppError("This photo request is for a customer.", 400);
   if (row.status === "CANCELLED") throw new AppError("The counter cancelled this photo request.", 410);
   if (row.status === "EXPIRED") throw new AppError("This photo request has expired. Ask the counter to tap the photo again.", 410);
   if (row.status === "COMPLETED") throw new AppError("A photo was already sent for this request.", 409);

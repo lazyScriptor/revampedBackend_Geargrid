@@ -16,7 +16,7 @@ const resolveReqLang = (req) => {
 };
 
 export const createCustomer = catchAsync(async (req, res, next) => {
-  const newCustomer = await customerService.createCustomer(getModels(req), req.body);
+  const newCustomer = await customerService.createCustomer(getModels(req), req.body, req.user.userId);
   res.status(201).json({ status: 'success', data: { customer: newCustomer } });
 });
 

@@ -1,3 +1,4 @@
+import { matchStoredNics } from "../../utils/nic.js";
 import { Op } from "sequelize";
 import { streamParseCsv, countCsvRows } from "./_helpers.js";
 import { syncCustomerPhones } from "../../services/customerPhoneService.js";
@@ -60,6 +61,7 @@ export default async function importCustomers(ctx) {
 
       if (validRows.length > 0) {
         try {
+          await matchStoredNics(models, validRows);
           const runBatch = async (t) => {
             const opts = t ? { transaction: t } : {};
             const created = await models.Customer.bulkCreate(validRows, {

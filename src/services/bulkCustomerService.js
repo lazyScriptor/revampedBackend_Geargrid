@@ -1,3 +1,4 @@
+import { matchStoredNics } from "../utils/nic.js";
 import { Readable } from "stream";
 import { Op } from "sequelize";
 import csvParser from "csv-parser";
@@ -79,6 +80,7 @@ export const importCustomers = async (models, fileBuffer, actorUserId = null) =>
         try {
           const newlyBlacklisted = [];
           if (results.length > 0) {
+            await matchStoredNics(models, results);
             const blacklistedRows = results.filter((r) => r.status === "Blacklisted");
             let alreadyBlacklistedNics = new Set();
             if (blacklistedRows.length > 0 && models.Customer?.findAll) {

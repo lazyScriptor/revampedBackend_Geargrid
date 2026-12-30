@@ -4,6 +4,8 @@ import {
   findCustomerIdsBySearch,
 } from "../utils/customerSearch.js";
 import AppError from "../utils/AppError.js";
+import { cleanNic, findCustomerByNic } from "../utils/nic.js";
+import { attachPhotos } from "./customerPhotoService.js";
 import { extractCustomerPhoneEntries, syncCustomerPhones } from "./customerPhoneService.js";
 import { notifyEvent } from "./pushEventService.js";
 import {
@@ -27,18 +29,20 @@ const runInTransaction = async (models, fn) => {
   return await fn(undefined);
 };
 
-export const createCustomer = async (models, data) => {
-  // 1. Uniqueness Check: Ensure NIC/Passport doesn't already exist
+/** One ID, one customer: the old and the new NIC of the same person count as the same. */
+const refuseUsedNic = async (models, nic, excludeId = null) => {
+  const used = nic ? await findCustomerByNic(models, nic, { excludeId }) : null;
+  if (!used) return;
+  throw Object.assign(new AppError(`This ID already belongs to ${formatCustomerLabel(used)}.`, 409, "duplicate_nic"), {
+    data: { customer_id: used.customer_id, name: formatCustomerLabel(used), removed: Boolean(used.customer_delete_status) },
+  });
+};
+
+export const createCustomer = async (models, { photo_ids: photoIds, ...data }, userId = null) => {
+  // 1. The same ID is never added twice
   if (data.nic_number) {
-    const existingCustomer = await models.Customer.findOne({
-      where: { nic_number: data.nic_number },
-    });
-    if (existingCustomer) {
-      throw new AppError(
-        "A customer with this NIC or Passport already exists.",
-        400,
-      );
-    }
+    data.nic_number = cleanNic(data.nic_number);
+    await refuseUsedNic(models, data.nic_number);
   }
 
   // 2. Hierarchical Validation: parent can be any active customer (Individual
@@ -69,6 +73,7 @@ export const createCustomer = async (models, data) => {
     const opts = t ? { transaction: t } : {};
     const customer = await models.Customer.create(createPayload, opts);
     await syncCustomerPhones(models, customer, opts);
+    await attachPhotos(models, { customerId: customer.customer_id, photoIds, userId, transaction: t });
 
     if (sourceContactId && models.PhoneContact) {
       const sourceContact = models.PhoneContact.findByPk
@@ -357,14 +362,8 @@ export const updateCustomer = async (models, customerId, updateData, actorUserId
 
   // If they are updating the NIC, ensure it doesn't belong to someone else
   if (updateData.nic_number && updateData.nic_number !== customer.nic_number) {
-    const existing = await models.Customer.findOne({
-      where: { nic_number: updateData.nic_number },
-    });
-    if (existing)
-      throw new AppError(
-        "This NIC/Passport is already registered to another customer.",
-        400,
-      );
+    updateData = { ...updateData, nic_number: cleanNic(updateData.nic_number) };
+    await refuseUsedNic(models, updateData.nic_number, customer.customer_id);
   }
 
   await runInTransaction(models, async (t) => {
@@ -421,6 +420,18 @@ export const deleteCustomer = async (models, customerId) => {
     await syncCustomerPhones(models, customer, opts);
   });
   return true;
+};
+
+/** Someone removed before is back: open the same customer again, with their history. */
+export const restoreCustomer = async (models, customerId) => {
+  const customer = await models.Customer.findByPk(Number(customerId) || 0);
+  if (!customer) throw new AppError("Customer not found.", 404);
+  await runInTransaction(models, async (t) => {
+    const opts = t ? { transaction: t } : {};
+    await customer.update({ customer_delete_status: false, brief_changed_at: new Date() }, opts);
+    await syncCustomerPhones(models, customer, opts);
+  });
+  return getCustomerById(models, customer.customer_id);
 };
 
 // Lightweight parent-options query, used by the customer form's parent

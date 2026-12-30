@@ -19,6 +19,9 @@ import catchAsync from "../utils/catchAsync.js";
 import { getCachedTenantConnection } from "../config/database.js";
 import { initTenantModels } from "../models/index.js";
 import { getCallToday, getNewBillRisk } from "../services/customerRiskService.js";
+import customerPhotoRoutes from "./customerPhotoRoutes.js";
+import { findCustomerByNic } from "../utils/nic.js";
+import { restoreCustomer } from "../services/customerService.js";
 import * as settlementController from '../controllers/customerSettlementController.js';
 import { settlementIdempotency } from '../middlewares/settlementIdempotency.js';
 
@@ -26,6 +29,7 @@ const router = express.Router();
 
 // Secure all customer routes
 router.use(protect);
+router.use(customerPhotoRoutes);
 // Totals include the running charges of machines still out; bring them up to date first.
 router.use(freshAccruals);
 
@@ -65,6 +69,31 @@ router.get(
   requirePermission("customer:view"),
   catchAsync(async (req, res) => {
     res.status(200).json({ status: "success", data: await getCallToday(modelsOf(req)) });
+  }),
+);
+
+// Is this ID number already here? Asked while it is being typed (MUST be before /:id)
+router.get(
+  "/check-id",
+  requirePermission("customer:view", "customer:create"),
+  catchAsync(async (req, res) => {
+    const found = await findCustomerByNic(modelsOf(req), req.query.nic, { excludeId: Number(req.query.exclude) || null });
+    const customer = found && {
+      customer_id: found.customer_id,
+      name: found.customer_type === "Business" && found.company_name ? found.company_name : `${found.first_name} ${found.last_name}`.trim(),
+      phone_number: found.phone_number,
+      removed: Boolean(found.customer_delete_status),
+    };
+    res.status(200).json({ status: "success", data: { customer } });
+  }),
+);
+
+// Bring a removed customer back
+router.post(
+  "/:id/restore",
+  requirePermission("customer:edit"),
+  catchAsync(async (req, res) => {
+    res.status(200).json({ status: "success", data: { customer: await restoreCustomer(modelsOf(req), req.params.id) } });
   }),
 );
 

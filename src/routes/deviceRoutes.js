@@ -9,6 +9,9 @@ import {
 import * as deviceService from "../services/deviceService.js";
 import { registerContract } from "../utils/contractAdapter.js";
 import { getMasterModels } from "../models/master/index.js";
+import { receiveCustomerPhotos } from "./customerPhotoRoutes.js";
+import { submitCustomerPhotosFromDevice } from "../services/customerPhotoService.js";
+import catchAsync from "../utils/catchAsync.js";
 import * as photos from "../controllers/equipmentPhotoController.js";
 
 const router = express.Router();
@@ -95,6 +98,17 @@ router.post(
   verifyPublicDeviceToken,
   photos.receivePhoto,
   photos.deviceSubmitPhoto,
+);
+
+// The same, for a customer's ID card and other photos.
+router.post(
+  "/:device_id/photo-requests/:token/customer-photos",
+  verifyPublicDeviceToken,
+  receiveCustomerPhotos,
+  catchAsync(async (req, res) => {
+    const data = await submitCustomerPhotosFromDevice(getMasterModels(), req.params.device_id, req.params.token, req.photoFiles);
+    res.status(200).json({ status: "success", data });
+  }),
 );
 
 export default router;

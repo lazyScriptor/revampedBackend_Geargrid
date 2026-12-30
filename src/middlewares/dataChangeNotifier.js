@@ -17,6 +17,9 @@ const RULES = [
   { test: /^\/invoices/, topics: ["invoices", "equipment", "customers", "dashboard", "stock"] },
   { test: /^\/customers\/\d+\/settlement/, topics: ["invoices", "equipment", "customers", "dashboard", "stock"] },
   { test: /^\/settlements/, topics: ["invoices", "equipment", "customers", "dashboard", "stock"] },
+  // Photos of someone still being added, and asking the phone for them.
+  { test: /^\/customers\/photo-requests/, topics: [] },
+  { test: /^\/customers\/photos$/, topics: [] },
   { test: /^\/customers/, topics: ["customers"] },
   { test: /^\/customer-tiers\/preview/, topics: [] },
   { test: /^\/customer-tiers/, topics: ["customers", "dashboard"] },
