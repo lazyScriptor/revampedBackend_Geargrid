@@ -58,7 +58,7 @@ export const generateProfitLossPdf = async (data, tenantConfig) => {
     { canvas: [{ type: "line", x1: 0, y1: 0, x2: 515, y2: 0, lineWidth: 2, lineColor: "#1e293b" }], margin: [0, 16, 0, 8] },
     {
       columns: [
-        { text: "NET PROFIT / (LOSS)", fontSize: 14, bold: true },
+        { text: data.expensesEntered === false ? "RECEIVED (expenses not entered)" : "NET PROFIT / (LOSS)", fontSize: 14, bold: true },
         { text: fmt(data.netProfit), fontSize: 14, bold: true, alignment: "right", color: data.netProfit >= 0 ? "#16a34a" : "#dc2626" },
       ],
     },

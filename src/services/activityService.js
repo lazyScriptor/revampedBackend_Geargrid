@@ -6,6 +6,7 @@ import { ACTIVITY_EVENT_TYPES } from "../models/ActivityEvent.js";
 import { getActivitySettings } from "./activitySettingsService.js";
 import { notifyEvent } from "./pushEventService.js";
 import { createNotification } from "./notificationService.js";
+import { getMoneyReceived } from "./moneyReceivedService.js";
 
 const DEFAULT_TIMEZONE = "Asia/Colombo";
 const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
@@ -306,6 +307,7 @@ export const buildEventSentence = (type, { invoice_id, amount, data = {}, custom
 /**
  * Record an activity event in ACTIVITY_EVENTS inside the caller's transaction,
  * then dispatch the push notification via notifyEvent after the transaction commits.
+ * `push: false` writes the event only (another event of the same action already rings the phones).
  *
  * Signature is FIXED for Slices 1, 2 and 3.
  */
@@ -321,7 +323,7 @@ export const recordActivity = async (
     occurred_at = null,
     risk = null,
   },
-  { transaction } = {},
+  { transaction, push = true } = {},
 ) => {
   if (!ACTIVITY_EVENT_TYPES.includes(type)) {
     throw new AppError(`Invalid activity event type: ${type}`, 400);
@@ -387,7 +389,7 @@ export const recordActivity = async (
     { transaction },
   );
 
-  const pushEventKey = ACTIVITY_TO_PUSH_KEY[type];
+  const pushEventKey = push ? ACTIVITY_TO_PUSH_KEY[type] : null;
   const dispatchPush = async () => {
     if (!pushEventKey) return;
     try {
@@ -776,9 +778,20 @@ export const getActivitySummary = async (
   { userId, roleIds = null, canCheck = false } = {},
 ) => {
   const { allowedTypes, seeAmounts, settings } = await resolveUserActivityVisibility(models, userId, roleIds);
-  const { where, isToday } = buildActivityWhere(models, query, { userId, allowedTypes });
+  const { where, isToday, from, to } = buildActivityWhere(models, query, { userId, allowedTypes });
   await applyCustomerSearch(models, query, where);
   const sequelize = models.sequelize;
+
+  // Events are messages: some payments have been cancelled since, and one payment can be in two
+  // messages. So the money is read from the payments themselves, for the same dates. It is a
+  // whole-shop number: left out for a role that may not see payments, and while the page is
+  // narrowed to one person, customer or bill.
+  const maySeeMoney = seeAmounts && (!allowedTypes || allowedTypes.includes("payment"));
+  const narrowed = [query.staff, query.actor_user_id, query.customer, query.customer_id, query.invoice, query.invoice_id, query.amount_min].some(Boolean);
+  const money =
+    maySeeMoney && !narrowed
+      ? await getMoneyReceived(models, from || new Date(0), to || new Date("9999-12-31T00:00:00Z"))
+      : null;
   const tzOffset = getTzOffsetString(settings.timezone);
 
   const bucketExpr = isToday
@@ -926,6 +939,7 @@ export const getActivitySummary = async (
   return {
     granularity: isToday ? "hour" : "day",
     see_amounts: seeAmounts,
+    money,
     totals: {
       count: totalCount,
       amount: seeAmounts ? totalAmount : 0,

@@ -24,6 +24,7 @@ import {
   getCallsReport,
   getCollectionsReport,
   getCustomerCollectionsDetail,
+  resolveCollectionsDateRange,
 } from "../../src/services/collectionsReportService.js";
 import { getOpenInvoices } from "../../src/services/dashboardService.js";
 import { findCustomerIdsBySearch } from "../../src/utils/customerSearch.js";
@@ -818,5 +819,14 @@ describe("Release 4 Slice 2: Collections Backend", () => {
     );
 
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+});
+
+describe("collections dates", () => {
+  // The button always answered "Invalid time zone specified: 90".
+  it("opens for the last 3 months", () => {
+    const r = resolveCollectionsDateRange({ preset: "last_3_months", tenantTz: "Asia/Colombo" });
+    expect(r.hasDateFilter).toBe(true);
+    expect((Date.parse(r.toYmd) - Date.parse(r.fromYmd)) / 86400000).toBe(90);
   });
 });

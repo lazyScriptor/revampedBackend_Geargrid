@@ -6,6 +6,7 @@ import {
 } from "../utils/customerSearch.js";
 import { parseTenantDayRange } from "../utils/dateRange.js";
 import { liveTotalExpr, liveTotalOf } from "../utils/invoiceBalance.js";
+import { getMoneyReceived } from "./moneyReceivedService.js";
 
 // ============================================================================
 // HELPER: Build a Sequelize WHERE clause from common filter params
@@ -110,7 +111,10 @@ export const getFilteredInvoices = async (models, query) => {
       },
       {
         model: models.Payment,
-        attributes: ["payment_id", "payment_amount", "payment_date", "method", "is_voided"],
+        attributes: ["payment_id", "invoice_id", "payment_amount", "payment_date", "method", "is_voided"],
+        // Read apart: joined in, a bill with three payments used three places of the page, so pages
+        // came up short and a bill at the edge showed only part of what was paid.
+        separate: true,
       },
       {
         model: models.User,
@@ -177,28 +181,39 @@ export const getFilteredInvoices = async (models, query) => {
     const totalAmountSum = uniqueMatching.reduce((acc, inv) => acc + liveTotalOf(inv), 0);
     const invoiceIds = uniqueMatching.map((inv) => inv.invoice_id);
 
-    let totalPaidSum = 0;
+    const paidByInvoice = new Map();
     if (invoiceIds.length > 0) {
-      const paymentSumResult = await models.Payment.findOne({
+      const paidRows = await models.Payment.findAll({
         where: {
           invoice_id: { [Op.in]: invoiceIds },
           is_voided: false,
         },
-        attributes: [
-          [models.sequelize.fn("SUM", models.sequelize.col("payment_amount")), "sum_paid"],
-        ],
+        attributes: ["invoice_id", [fn("SUM", col("payment_amount")), "sum_paid"]],
+        group: ["invoice_id"],
         raw: true,
       });
-      totalPaidSum = parseFloat(paymentSumResult?.sum_paid || 0);
+      for (const r of paidRows) paidByInvoice.set(Number(r.invoice_id), parseFloat(r.sum_paid) || 0);
     }
+    const paidOn = (inv) => paidByInvoice.get(Number(inv.invoice_id)) || 0;
+    const totalPaidSum = uniqueMatching.reduce((acc, inv) => acc + paidOn(inv), 0);
+    // A bill paid too much does not make another bill owe less, the same as everywhere else.
+    const outstandingSum = uniqueMatching.reduce((acc, inv) => acc + Math.max(0, liveTotalOf(inv) - paidOn(inv)), 0);
 
     summary = {
       total_amount: Math.round(totalAmountSum * 100) / 100,
       total_paid: Math.round(totalPaidSum * 100) / 100,
-      outstanding: Math.round((totalAmountSum - totalPaidSum) * 100) / 100,
+      outstanding: Math.round(outstandingSum * 100) / 100,
       accrued_charges: Math.round(accruedSum * 100) / 100,
     };
   }
+
+  // `total_paid` is what these bills were paid, on any day. What the shop received in the same dates
+  // is another number (older bills are paid too), so it is sent beside it. It is a whole-shop number:
+  // left out while the list is narrowed to some bills.
+  const narrowed = Boolean(query.status || query.customer_id || query.search || amountParts.length);
+  summary.received = narrowed
+    ? null
+    : (await getMoneyReceived(models, query.dateFrom || new Date(0), query.dateTo || new Date("9999-12-31T00:00:00Z"))).received;
 
   return { rows: invoices, totalCount: count, summary };
 };
@@ -250,20 +265,29 @@ export const getFilteredPayments = async (models, query) => {
     };
   }
 
-  const { count, rows } = await models.Payment.findAndCountAll({
-    where,
-    include: [
-      invoiceInclude,
-      { model: models.User, attributes: ["user_id", "username"], required: false },
-    ],
-    limit: pageSize,
-    offset,
-    order,
-    distinct: true,
-    subQuery: false,
-  });
+  const [{ count, rows }, amounts] = await Promise.all([
+    models.Payment.findAndCountAll({
+      where,
+      include: [
+        invoiceInclude,
+        { model: models.User, attributes: ["user_id", "username"], required: false },
+      ],
+      limit: pageSize,
+      offset,
+      order,
+      distinct: true,
+      subQuery: false,
+    }),
+    // Every matching payment, not only this page.
+    models.Payment.findAll({ where, attributes: ["payment_amount"], include: [invoiceInclude], subQuery: false }),
+  ]);
 
-  return { rows, totalCount: count };
+  const cents = amounts.map((p) => Math.round((Number(p.payment_amount) || 0) * 100));
+  const moneyIn = cents.reduce((s, c) => s + Math.max(0, c), 0) / 100;
+  const givenBack = -cents.reduce((s, c) => s + Math.min(0, c), 0) / 100;
+  const summary = { in: moneyIn, given_back: givenBack, received: Math.round((moneyIn - givenBack) * 100) / 100 };
+
+  return { rows, totalCount: count, summary };
 };
 
 // ============================================================================

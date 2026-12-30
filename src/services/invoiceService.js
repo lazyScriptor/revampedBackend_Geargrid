@@ -88,6 +88,20 @@ const maybeRecordActivity = async (models, event, opts) => {
   return null;
 };
 
+/**
+ * A payment taken together with something else (an advance while the bill is made, money at a return,
+ * a sale at the counter) gets its own line in the activity list, like any other payment. The bill or
+ * the return already rings the phones, so this one does not.
+ */
+const recordPaymentTaken = (models, { invoiceId, customerId, userId, amount, at = new Date(), data = {}, transaction }) =>
+  Number(amount) > 0
+    ? maybeRecordActivity(
+        models,
+        { type: "payment", invoice_id: invoiceId, customer_id: customerId, actor_user_id: userId, amount: Number(amount), occurred_at: at, data },
+        { transaction, push: false },
+      )
+    : null;
+
 const resolvePastOrTodayDate = (value, label, now = new Date()) => {
   if (value === undefined || value === null || value === "") return now;
   const date = new Date(value);
@@ -219,14 +233,14 @@ export const createDispatchInvoice = async (models, payload, userId) => {
         { transaction: t },
       );
 
-      if (paidAmount > 0) {
-        const payMethod =
-          payment?.method ||
-          payload.advance_payment_method ||
-          fees?.advance_payment_method ||
-          payload.payment_method ||
-          "Cash";
+      const payMethod =
+        payment?.method ||
+        payload.advance_payment_method ||
+        fees?.advance_payment_method ||
+        payload.payment_method ||
+        "Cash";
 
+      if (paidAmount > 0) {
         await models.Payment.create(
           {
             invoice_id: bill.invoice_id,
@@ -267,6 +281,8 @@ export const createDispatchInvoice = async (models, payload, userId) => {
         },
         { transaction: t },
       );
+
+      await recordPaymentTaken(models, { invoiceId: bill.invoice_id, customerId: customer.customer_id, userId, amount: paidAmount, data: { method: payMethod }, transaction: t });
 
       await touchCustomerBrief(models, customer.customer_id, { transaction: t });
       scheduleCustomerTierEvaluation(models, customer.customer_id, { transaction: t });
@@ -516,14 +532,14 @@ export const createDispatchInvoice = async (models, payload, userId) => {
       );
     }
 
-    if (advance > 0) {
-      const advMethod =
-        (isMixed ? payment?.method : null) ||
-        payload.advance_payment_method ||
-        fees.advance_payment_method ||
-        payload.payment_method ||
-        "Cash";
+    const advMethod =
+      (isMixed ? payment?.method : null) ||
+      payload.advance_payment_method ||
+      fees.advance_payment_method ||
+      payload.payment_method ||
+      "Cash";
 
+    if (advance > 0) {
       await models.Payment.create(
         {
           invoice_id: newInvoice.invoice_id,
@@ -596,6 +612,8 @@ export const createDispatchInvoice = async (models, payload, userId) => {
       },
       { transaction: t },
     );
+
+    await recordPaymentTaken(models, { invoiceId: newInvoice.invoice_id, customerId: customer_id, userId, amount: advance, at: now, data: { method: advMethod, advance: true }, transaction: t });
 
     if (billDaysBack > 0) {
       await maybeRecordActivity(
@@ -1317,6 +1335,10 @@ export const executeReturnOnInvoice = async (
       },
       { transaction: t },
     );
+
+    if (!skipPayment) {
+      await recordPaymentTaken(models, { invoiceId: invoice_id, customerId: invoice.customer_id, userId, amount: final_payment_amount, at: now, data: { method: payment_method || "Cash" }, transaction: t });
+    }
 
     if (returnDaysBack > 0) {
       await maybeRecordActivity(

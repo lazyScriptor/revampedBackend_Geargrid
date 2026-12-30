@@ -156,8 +156,10 @@ export const DEFAULT_LAYOUT = [
 // Called per request so "today" is recomputed each time. Previously this was
 // an IIFE that froze the default to the server's boot time and the server's
 // UTC date — both wrong for long-lived processes and for tenants east of UTC.
+// Without a `period` the web app opens on this month as well.
 const buildDefaultFilters = (tenantTz) => ({
-  startDate: tenantNDaysAgoYmd(tenantTz, 30),
+  period: "month",
+  startDate: `${tenantTodayYmd(tenantTz).slice(0, 7)}-01`,
   endDate: tenantTodayYmd(tenantTz),
   warehouseId: null,
 });
@@ -244,11 +246,18 @@ export const syncPreferences = async (models, userId, { layout, filters }) => {
 // 3. DASHBOARD KPIs (delegates to reportService + adds active rental count)
 // ============================================================================
 export const getKPIs = async (models, filters = {}) => {
-  const baseKpis = await reportService.getDashboardKPIs(models, filters);
+  const [baseKpis, activeCount, waitingCount] = await Promise.all([
+    reportService.getDashboardKPIs(models, filters),
+    models.Invoice.count({ where: { status: "Active" } }),
+    models.Invoice.count({ where: { status: "PendingPayment" } }),
+  ]);
 
-  const activeCount = await models.Invoice.count({ where: { status: "Active" } });
-
-  return { ...baseKpis, activeRentalsCount: activeCount };
+  return {
+    ...baseKpis,
+    activeRentalsCount: activeCount, // machines still out
+    waitingBillsCount: waitingCount, // everything is back, the bill is not finished
+    openBillsCount: activeCount + waitingCount, // the same bills `outstandingDebt` is counted on
+  };
 };
 
 // ============================================================================

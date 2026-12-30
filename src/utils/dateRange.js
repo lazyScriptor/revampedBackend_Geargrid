@@ -36,6 +36,19 @@ const getTimezoneOffsetMinutes = (tz, date) => {
   }
 };
 
+/**
+ * A moment for a RAW query: UTC text, the way DATETIME columns are stored. A Date put straight into
+ * raw `replacements` is written in the server computer's own timezone, so it is only right on a UTC server.
+ */
+export const utcSql = (date) => date.toISOString().slice(0, 23).replace("T", " ");
+
+/** The timezone's offset as MySQL writes it: "+05:30". */
+export const tenantOffset = (tenantTz = DEFAULT_TZ, date = new Date()) => {
+  const minutes = getTimezoneOffsetMinutes(tenantTz, date);
+  const two = (n) => String(n).padStart(2, "0");
+  return `${minutes < 0 ? "-" : "+"}${two(Math.floor(Math.abs(minutes) / 60))}:${two(Math.abs(minutes) % 60)}`;
+};
+
 // Returns the YYYY-MM-DD of "now" in the given tenant timezone.
 // 'en-CA' locale formats as ISO-style YYYY-MM-DD which is convenient to slice.
 export const tenantTodayYmd = (tenantTz = DEFAULT_TZ) => ymdInTz(new Date(), tenantTz);

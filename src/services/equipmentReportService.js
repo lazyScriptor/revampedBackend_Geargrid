@@ -2,7 +2,7 @@
 // surface. The existing reportService.getMaintenanceCostAnalysis aggregates by
 // category; this one drills down to the individual equipment row.
 
-import { parseTenantDayRange } from "../utils/dateRange.js";
+import { parseTenantDayRange, utcSql } from "../utils/dateRange.js";
 import { liveLineTotalExpr } from "../utils/invoiceBalance.js";
 
 export const getEquipmentMaintenanceByUnit = async (models, filters = {}) => {
@@ -52,7 +52,7 @@ export const getEquipmentMaintenanceByUnit = async (models, filters = {}) => {
       ) rev ON rev.equipment_id = e.equipment_id
       ORDER BY defect_count DESC, period_revenue DESC`,
     {
-      replacements: { rangeStart: start, rangeEnd: end },
+      replacements: { rangeStart: utcSql(start), rangeEnd: utcSql(end) },
       type: models.sequelize.constructor.QueryTypes.SELECT,
     },
   );

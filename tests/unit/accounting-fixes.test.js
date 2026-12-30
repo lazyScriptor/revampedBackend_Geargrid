@@ -180,6 +180,9 @@ describe("B13/B14 — refund guard and who received the money", () => {
   });
 });
 
+const received = (plus, minus = 0) =>
+  vi.fn(async ({ where }) => ({ total: where.payment_amount[Op.gt] !== undefined ? plus : -minus }));
+
 describe("getFilteredInvoices — database-wide summary aggregates across pagination", () => {
   it("computes totals across all matching invoices, not just the single page", async () => {
     const mockInvoices = [
@@ -197,20 +200,24 @@ describe("getFilteredInvoices — database-wide summary aggregates across pagina
         findAndCountAll: vi.fn(async () => ({ count: 3, rows: mockInvoices })),
         findAll: vi.fn(async () => allMatching),
       },
+      // findAll: paid on each bill. findOne: what the shop received in the same dates, on any bill.
       Payment: {
-        findOne: vi.fn(async () => ({ sum_paid: "18000" })),
+        findAll: vi.fn(async () => [{ invoice_id: 1, sum_paid: "3000" }, { invoice_id: 2, sum_paid: "15000" }]),
+        findOne: received(25000, 1000),
       },
     };
 
     const res = await getFilteredInvoices(models, { page: 1, pageSize: 1 });
     expect(res.rows).toHaveLength(1);
     expect(res.totalCount).toBe(3);
-    // Summary is across all 3 invoices (30,000 total, 18,000 paid, 12,000 outstanding)
+    // Across all 3 invoices: 30,000 total, 18,000 paid. Bill 2 is paid 5,000 too much, which does not
+    // make bill 1 and 3 owe less: 2,000 + 15,000 are still to pay.
     expect(res.summary).toEqual({
       total_amount: 30000,
       total_paid: 18000,
-      outstanding: 12000,
+      outstanding: 17000,
       accrued_charges: 0,
+      received: 24000,
     });
   });
 
@@ -228,7 +235,7 @@ describe("getFilteredInvoices — database-wide summary aggregates across pagina
         findAndCountAll: vi.fn(async () => ({ count: 3, rows: [] })),
         findAll: vi.fn(async () => allMatching),
       },
-      Payment: { findOne: vi.fn(async () => ({ sum_paid: "1200" })) },
+      Payment: { findAll: vi.fn(async () => [{ invoice_id: 1, sum_paid: "1200" }]), findOne: received(1200) },
     };
     const res = await getFilteredInvoices(models, {});
     expect(res.summary).toEqual({
@@ -236,6 +243,7 @@ describe("getFilteredInvoices — database-wide summary aggregates across pagina
       total_paid: 1200,
       outstanding: 5470,
       accrued_charges: 1735,
+      received: 1200,
     });
   });
 
@@ -256,7 +264,7 @@ describe("getFilteredInvoices — database-wide summary aggregates across pagina
         findAndCountAll: vi.fn(async () => ({ count: 1, rows: [row] })),
         findAll: vi.fn(async () => [{ invoice_id: 9, total_amount: "1000", accrued_charges: "0" }]),
       },
-      Payment: { findOne: vi.fn(async () => ({ sum_paid: "400" })) },
+      Payment: { findAll: vi.fn(async () => [{ invoice_id: 9, sum_paid: "400" }]), findOne: received(400) },
     };
     const res = await getFilteredInvoices(models, {});
     expect(res.rows[0]).toMatchObject({ total_paid: 400, outstanding: 600, payment_count: 1 });

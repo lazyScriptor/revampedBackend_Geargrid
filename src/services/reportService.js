@@ -1,9 +1,10 @@
 import { Op, fn, col, literal } from "sequelize";
 import { OPEN_INVOICE_STATUSES_SQL, PAID_PER_INVOICE_SQL, owedExpr, liveTotalExpr, liveLineTotalExpr, lineStillOutSql } from "../utils/invoiceBalance.js";
-import { parseTenantDayRange, parseTenantDay, tenantNDaysAgoYmd } from "../utils/dateRange.js";
+import { parseTenantDayRange, parseTenantDay, tenantOffset, utcSql } from "../utils/dateRange.js";
+import { getMoneyReceived } from "./moneyReceivedService.js";
 
 // ============================================================================
-// 1. DASHBOARD KPIs + 30-DAY SPARKLINE
+// 1. DASHBOARD KPIs + MONEY PER DAY
 // ============================================================================
 
 // ============================================================================
@@ -35,15 +36,8 @@ export const computeDepreciation = (machines, rangeStart, rangeEnd) => {
 };
 
 const computeFinancials = async (models, start, end) => {
-  const sumPayments = (cmp) =>
-    models.Payment.findOne({
-      attributes: [[fn("COALESCE", fn("SUM", col("payment_amount")), 0), "total"]],
-      where: { is_voided: false, payment_amount: cmp, payment_date: { [Op.between]: [start, end] } },
-      raw: true,
-    });
-  const [revenueResult, refundResult, expenseRows, machines] = await Promise.all([
-    sumPayments({ [Op.gt]: 0 }),
-    sumPayments({ [Op.lt]: 0 }),
+  const [money, expenseRows, machines] = await Promise.all([
+    getMoneyReceived(models, start, end),
     models.Expense.findAll({
       attributes: ["category", [fn("SUM", col("amount")), "total"], [fn("COUNT", col("expense_id")), "count"]],
       where: { date: { [Op.between]: [start, end] } },
@@ -57,9 +51,7 @@ const computeFinancials = async (models, start, end) => {
     }),
   ]);
 
-  const grossRevenue = parseFloat(revenueResult.total) || 0;
-  const totalRefunds = Math.abs(parseFloat(refundResult.total) || 0);
-  const netRevenue = grossRevenue - totalRefunds;
+  const { in: grossRevenue, given_back: totalRefunds, received: netRevenue } = money;
   const operating = expenseRows.filter((e) => e.category !== ASSET_PURCHASE_CATEGORY);
   const capitalPurchases = expenseRows
     .filter((e) => e.category === ASSET_PURCHASE_CATEGORY)
@@ -76,25 +68,28 @@ const computeFinancials = async (models, start, end) => {
     totalExpenses,
     periodDepreciation,
     netProfit: netRevenue - totalExpenses - periodDepreciation,
+    // With no expense written down for these dates, `netProfit` is only the money that came in:
+    // screens say "not entered" instead of showing it as profit.
+    expensesEntered: operating.length > 0,
   };
 };
 
 export const getDashboardKPIs = async (models, filters = {}) => {
   const tenantTz = filters.tenantTz;
-  const { start: startDate, end: endDate, startYmd } = parseTenantDayRange(
+  const { start: startDate, end: endDate } = parseTenantDayRange(
     filters.startDate,
     filters.endDate,
     tenantTz,
   );
-  // For the sparkline floor we always want the last 30 tenant-local days,
-  // regardless of the requested filter range.
-  const sparklineStartYmd = tenantNDaysAgoYmd(tenantTz, 30);
 
   const fin = await computeFinancials(models, startDate, endDate);
 
-  // --- Outstanding Debt (Active invoices with remaining balance) ---
+  // --- What customers owe: every open bill with something left to pay ---
+  // `running` is the part that is still growing: extra days on machines that are out, billed only
+  // when they come back. The rest is already on a bill.
   const outstandingQuery = await models.sequelize.query(
-    `SELECT COALESCE(SUM(${owedExpr()}), 0) AS outstanding
+    `SELECT COALESCE(SUM(${owedExpr()}), 0) AS outstanding,
+            COALESCE(SUM(LEAST(${owedExpr()}, COALESCE(i.accrued_charges, 0))), 0) AS running
     FROM INVOICES i
     LEFT JOIN ${PAID_PER_INVOICE_SQL} p ON p.invoice_id = i.invoice_id
     WHERE i.status IN ${OPEN_INVOICE_STATUSES_SQL}
@@ -103,17 +98,20 @@ export const getDashboardKPIs = async (models, filters = {}) => {
     { type: models.sequelize.constructor.QueryTypes.SELECT },
   );
   const outstandingDebt = parseFloat(outstandingQuery[0]?.outstanding) || 0;
+  const outstandingRunning = parseFloat(outstandingQuery[0]?.running) || 0;
 
-  // --- 30-Day Revenue Trend (daily totals) ---
+  // --- Money received per day, for the same dates, on the shop's own calendar ---
+  // The days add up to `totalRevenue`.
   const revenueTrend = await models.sequelize.query(
-    `SELECT DATE(payment_date) AS date, SUM(payment_amount) AS revenue
+    `SELECT DATE_FORMAT(CONVERT_TZ(payment_date, '+00:00', :offset), '%Y-%m-%d') AS date,
+            SUM(payment_amount) AS revenue
      FROM PAYMENTS
      WHERE is_voided = 0
-       AND payment_date >= :startDate
-     GROUP BY DATE(payment_date)
-     ORDER BY DATE(payment_date) ASC`,
+       AND payment_date BETWEEN :startDate AND :endDate
+     GROUP BY 1
+     ORDER BY 1 ASC`,
     {
-      replacements: { startDate: sparklineStartYmd },
+      replacements: { startDate: utcSql(startDate), endDate: utcSql(endDate), offset: tenantOffset(tenantTz, endDate) },
       type: models.sequelize.constructor.QueryTypes.SELECT,
     },
   );
@@ -126,7 +124,10 @@ export const getDashboardKPIs = async (models, filters = {}) => {
     capitalPurchases: fin.capitalPurchases,
     depreciation: fin.periodDepreciation,
     netProfit: fin.netProfit,
+    expensesEntered: fin.expensesEntered,
     outstandingDebt,
+    outstandingBilled: Math.round((outstandingDebt - outstandingRunning) * 100) / 100,
+    outstandingRunning,
     revenueTrend,
   };
 };
@@ -152,6 +153,7 @@ export const getProfitAndLoss = async (models, filters = {}) => {
     periodDepreciation: fin.periodDepreciation,
     totalExpenses: fin.totalExpenses,
     netProfit: fin.netProfit,
+    expensesEntered: fin.expensesEntered,
     dateRange: { startDate: startYmd, endDate: endYmd },
   };
 };
@@ -385,7 +387,7 @@ export const getDailyCashFlow = async (models, filters = {}) => {
     GROUP BY method
     ORDER BY net DESC`,
     {
-      replacements: { rangeStart: start, rangeEnd: end },
+      replacements: { rangeStart: utcSql(start), rangeEnd: utcSql(end) },
       type: models.sequelize.constructor.QueryTypes.SELECT,
     },
   );

@@ -42,7 +42,7 @@ export const resolveCollectionsDateRange = ({
     return {
       preset: "last_3_months",
       hasDateFilter: true,
-      fromYmd: tenantNDaysAgoYmd(90, tenantTz, now),
+      fromYmd: tenantNDaysAgoYmd(tenantTz, 90),
       toYmd: todayYmd,
       todayYmd,
     };

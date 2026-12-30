@@ -654,6 +654,18 @@ describe("Release 4 Slice 3: Customer Settlement Backend", () => {
     expect(state.lines.get(4).line_status).toBe("Returned"); // returns NOT undone
   });
 
+  it("4b. cash handed back as change is not in the payment's activity line", async () => {
+    const { models } = createStatefulHarness(build3BillSeed());
+    const lines = [];
+    models.ActivityEvent = { create: async (row) => (lines.push(row), { ...row, event_id: lines.length }) };
+    const payload = { payments: [{ amount: 15000, method: "Cash" }], leftover_mode: "change" };
+    const preview = await previewSettlement(models, 1, payload);
+    expect(preview.totals.leftover_amount).toBeGreaterThan(0);
+    await saveSettlement(models, 1, { ...payload, preview_version: preview.preview_version }, 1);
+    const kept = 15000 - preview.totals.leftover_amount;
+    expect(lines.filter((l) => l.type === "customer_payment").map((l) => Number(l.amount))).toEqual([kept]);
+  });
+
   it("5. returns 409 settlement_changed when a balance changed or a day passed", async () => {
     const { models, state } = createStatefulHarness(build3BillSeed());
     const preview = await previewSettlement(models, 1, {

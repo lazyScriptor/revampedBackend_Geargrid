@@ -4,8 +4,8 @@
 // aggregate on a customer row is Customer.rating, which is refreshed by the
 // review service on every review write.
 
-import { parseTenantDayRange } from "../utils/dateRange.js";
-import { liveTotalExpr } from "../utils/invoiceBalance.js";
+import { parseTenantDayRange, utcSql } from "../utils/dateRange.js";
+import { PAID_PER_INVOICE_SQL, liveTotalExpr, owedExpr } from "../utils/invoiceBalance.js";
 import { findCustomerIdsBySearch, idsForSqlIn } from "../utils/customerSearch.js";
 import { buildTierDecoration, getTierSettings, resolveTierMeta } from "../modules/tiers/index.js";
 
@@ -47,11 +47,9 @@ export const getAllCustomersReport = async (models, filters = {}) => {
         c.tier_bill_count,
         COUNT(DISTINCT i.invoice_id) AS invoice_count,
         COALESCE(SUM(${liveTotalExpr()}), 0) AS total_revenue,
-        COALESCE(p_agg.total_paid, 0) AS total_paid,
-        GREATEST(0,
-          COALESCE(SUM(${liveTotalExpr()}), 0)
-          - COALESCE(p_agg.total_paid, 0)
-        ) AS balance_due,
+        -- Billed, paid and owed are about the same bills (written in the dates), so they add up.
+        COALESCE(SUM(p.total_paid), 0) AS total_paid,
+        COALESCE(SUM(GREATEST(0, ${owedExpr()})), 0) AS balance_due,
         COALESCE(od.overdue_amount, 0) AS overdue_amount,
         COALESCE(rv.avg_rating, c.rating) AS avg_rating,
         MAX(i.issued_date) AS last_rental_date
@@ -60,15 +58,7 @@ export const getAllCustomersReport = async (models, filters = {}) => {
         ON i.customer_id = c.customer_id
        AND i.is_deleted = 0
        AND i.issued_date BETWEEN :rangeStart AND :rangeEnd
-      LEFT JOIN (
-        SELECT i.customer_id, SUM(p.payment_amount) AS total_paid
-        FROM PAYMENTS p
-        JOIN INVOICES i ON i.invoice_id = p.invoice_id AND i.is_deleted = 0
-        WHERE p.payment_amount > 0
-          AND p.is_voided = 0
-          AND p.payment_date BETWEEN :rangeStart AND :rangeEnd
-        GROUP BY i.customer_id
-      ) p_agg ON p_agg.customer_id = c.customer_id
+      LEFT JOIN ${PAID_PER_INVOICE_SQL} p ON p.invoice_id = i.invoice_id
       LEFT JOIN (
         -- extra / late days so far on machines still out (same figure as the invoice and the ledger)
         SELECT i.customer_id, SUM(il.accrued_charge) AS overdue_amount
@@ -91,8 +81,8 @@ export const getAllCustomersReport = async (models, filters = {}) => {
       ORDER BY total_revenue DESC, c.customer_id DESC`,
     {
       replacements: {
-        rangeStart: start,
-        rangeEnd: end,
+        rangeStart: utcSql(start),
+        rangeEnd: utcSql(end),
         ...(searchIds ? { searchIds } : {}),
       },
       type: models.sequelize.constructor.QueryTypes.SELECT,

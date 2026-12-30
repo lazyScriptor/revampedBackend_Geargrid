@@ -78,7 +78,7 @@ export const generateProfitLossExcel = async (data, tenantConfig) => {
   ws.addRow([]);
 
   // Net Profit
-  const profitRow = ws.addRow(["NET PROFIT / (LOSS)", data.netProfit]);
+  const profitRow = ws.addRow([data.expensesEntered === false ? "RECEIVED (expenses not entered)" : "NET PROFIT / (LOSS)", data.netProfit]);
   profitRow.getCell(1).font = { bold: true, size: 12 };
   profitRow.getCell(2).font = { bold: true, size: 12, color: { argb: data.netProfit >= 0 ? "FF16A34A" : "FFDC2626" } };
   profitRow.getCell(2).numFmt = CURRENCY_FORMAT;

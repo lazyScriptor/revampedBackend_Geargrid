@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { Op } from "sequelize";
 import { Op, Sequelize } from "sequelize";
 
 const mockSendToUsers = vi.fn().mockResolvedValue({ sent: 1, reached: 1 });
@@ -930,7 +931,13 @@ describe("Slice 1: Activity Feed, Reasons, Dates & Review Tags", () => {
         { bucket: "2026-11-25", type: "payment", count: 1, amount: 3000 },
       ];
     });
+    // The money comes from the payments: 3,000 of messages, but one payment was cancelled since.
+    models.Payment.findOne = vi.fn(async ({ where }) => {
+      expect(where.is_voided).toBe(false);
+      return { total: where.payment_amount[Op.gt] !== undefined ? "2500.00" : "-500.00" };
+    });
     const summary = await getActivitySummary(models, {}, { userId: 1, roleIds: [1], canCheck: true });
+    expect(summary.money).toEqual({ in: 2500, given_back: 500, received: 2000 });
     expect(summary.totals.count).toBe(2);
     expect(summary.totals.amount).toBe(9000);
     expect(summary.totals.high_count).toBe(1);

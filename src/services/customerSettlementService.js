@@ -1663,7 +1663,11 @@ export const saveSettlement = async (models, customerId, payload = {}, userId, {
         invoice_id: changedBills[0]?.invoice_id || invMap.keys().next().value || null,
         customer_id: cid,
         actor_user_id: userId,
-        amount: round2(preview.totals.payment_total + preview.totals.wallet_used),
+        // Cash handed back as change was never a payment.
+        amount: round2(
+          preview.totals.payment_total + preview.totals.wallet_used
+            - (preview.totals.leftover_mode === "change" ? preview.totals.leftover_amount : 0),
+        ),
         occurred_at: now,
         data: {
           settlement_id: settlementId,
@@ -1859,7 +1863,10 @@ export const voidSettlement = async (models, settlementId, userId, { reason = nu
           invoice_id: firstInvId,
           customer_id: settlement.customer_id,
           actor_user_id: userId,
-          amount: round2(Number(settlement.payment_total || 0) + walletUsed),
+          amount: round2(
+            Number(settlement.payment_total || 0) + walletUsed
+              - (settlement.leftover_mode === "change" ? Number(settlement.leftover_amount || 0) : 0),
+          ),
           occurred_at: now,
           data: {
             settlement_id: sid,

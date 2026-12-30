@@ -4,7 +4,7 @@
 //   units out = borrowed minus returned (so part returns count as still out).
 // Voided payments don't matter here: revenue is the value of the rentals, not cash taken.
 import { Op } from "sequelize";
-import { parseTenantDayRange } from "../utils/dateRange.js";
+import { parseTenantDayRange, utcSql } from "../utils/dateRange.js";
 import { liveLineTotalExpr, unitsOutExpr, lineStillOutSql } from "../utils/invoiceBalance.js";
 
 const num = (v) => Number(v) || 0;
@@ -42,7 +42,7 @@ const finish = (t) => ({
 /** Machines (one row each) with their figures for the date range. */
 const loadMachines = async (models, { start, end, warehouseId, categoryIds }) => {
   const where = ["e.is_archived = 0"];
-  const repl = { rangeStart: start, rangeEnd: end };
+  const repl = { rangeStart: utcSql(start), rangeEnd: utcSql(end) };
   if (warehouseId) { where.push("e.warehouse_id = :warehouseId"); repl.warehouseId = warehouseId; }
   if (categoryIds?.length) { where.push("e.category_id IN (:categoryIds)"); repl.categoryIds = categoryIds; }
 
