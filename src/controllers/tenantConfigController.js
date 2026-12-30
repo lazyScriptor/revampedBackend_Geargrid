@@ -28,3 +28,13 @@ export const updateBillDetails = catchAsync(async (req, res) => {
   const bill = await tenantConfigService.updateBillDetails(getModels(req), req.body);
   res.status(200).json({ status: "success", data: { bill } });
 });
+
+export const getBillPrint = catchAsync(async (req, res) => {
+  const data = await tenantConfigService.getBillPrint(getModels(req));
+  res.status(200).json({ status: "success", data });
+});
+
+export const updateBillPrint = catchAsync(async (req, res) => {
+  const data = await tenantConfigService.updateBillPrint(getModels(req), req.body);
+  res.status(200).json({ status: "success", data });
+});

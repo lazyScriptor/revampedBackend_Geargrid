@@ -5,6 +5,8 @@ import {
   updateConfig,
   getBillDetails,
   updateBillDetails,
+  getBillPrint,
+  updateBillPrint,
 } from "../controllers/tenantConfigController.js";
 import * as signatureService from "../services/signatureService.js";
 import * as collectionsSettingsService from "../services/collectionsSettingsService.js";
@@ -36,6 +38,13 @@ router.route("/")
 router.route("/bill")
   .get(requirePermission("config:view"), getBillDetails)
   .put(requirePermission("config:manage"), updateBillDetails);
+
+// GET /api/config/bill-print — how this shop's bills print. Any signed-in staff member: it only holds
+// what is printed on the customer's paper, and the counter needs it to print.
+// PUT /api/config/bill-print — changes the choices that were sent
+router.route("/bill-print")
+  .get(getBillPrint)
+  .put(requirePermission("config:manage"), updateBillPrint);
 
 // Rental terms — surface read-access to any staff, write-access to config managers.
 registerContract(router, GetRentalTermsContract, {
