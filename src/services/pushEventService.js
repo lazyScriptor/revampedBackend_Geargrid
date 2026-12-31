@@ -706,7 +706,7 @@ export const sendDailySummaryPush = async (models, { now = new Date(), tenantDbN
         where: { is_deleted: false },
         include: [
           ...(models.Payment
-            ? [{ model: models.Payment, required: false, attributes: ["payment_amount", "payment_date", "is_voided"] }]
+            ? [{ model: models.Payment, required: false, attributes: ["payment_amount", "hardware_amount", "payment_date", "is_voided"] }]
             : []),
           ...(models.InvoiceLine
             ? [{ model: models.InvoiceLine, required: false }]
@@ -734,7 +734,7 @@ export const sendDailySummaryPush = async (models, { now = new Date(), tenantDbN
       const pYmd = p.payment_date ? dayInShopTz(new Date(p.payment_date), tz) : null;
       if (pYmd === todayYmd) {
         paymentsTodayCount += 1;
-        paymentsTodayTotal += Number(p.payment_amount || 0);
+        paymentsTodayTotal += Number(p.payment_amount || 0) - Number(p.hardware_amount || 0);
       }
     }
     if (inv.status === "Completed" && inv.updatedAt) {

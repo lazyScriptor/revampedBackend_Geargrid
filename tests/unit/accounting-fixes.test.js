@@ -103,8 +103,8 @@ describe("B6/B11 — journal & chart SQL", () => {
     const { models, sqls } = capture();
     await getTransactionJournal(models, { type: "refund" });
     const data = sqls.find((s) => /ORDER BY date DESC/.test(s));
-    expect(data).toMatch(/CASE WHEN p\.payment_amount < 0 THEN 'refund' ELSE 'income' END as type/);
-    expect(data).toMatch(/ABS\(p\.payment_amount\) as amount/);
+    expect(data).toMatch(/CASE WHEN \(p\.payment_amount - p\.hardware_amount\) < 0 THEN 'refund' ELSE 'income' END as type/);
+    expect(data).toMatch(/ABS\(\(p\.payment_amount - p\.hardware_amount\)\) as amount/);
     expect(data).toMatch(/AND type = 'refund'/);
   });
 });

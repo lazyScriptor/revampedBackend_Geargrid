@@ -131,6 +131,10 @@ const rentalRows = (lines, language, pendingOnly) => {
   return rows;
 };
 
+/** Hardware items are only numbered: the name the cashier typed stays in the shop. */
+const hardwareRows = (invoice, language) =>
+  (invoice?.hardware_items || []).map((item, i) => `• ${language === "si" ? "හාඩ්වෙයාර් අයිතමය" : "Hardware item"} ${i + 1}`);
+
 const round3 = (n) => Math.round((Number(n) || 0) * 1000) / 1000;
 
 /** Goods still with the customer, in the unit they were sold in: sold minus returned. Voided and fully returned lines come out as 0. */
@@ -313,7 +317,7 @@ export const buildVars = ({ shop, customer, invoice, lines, saleLines = [], paid
     shop_phone: shop.shop_phone,
     invoice_number: invoice ? invoiceNumber(invoice.invoice_id) : "",
     issued_date: invoice ? formatDate(invoice.issued_date, shop.timezone) : "",
-    items: capRows([...rentalRows(lines, language, pendingOnly), ...goods], language),
+    items: capRows([...rentalRows(lines, language, pendingOnly), ...goods, ...(pendingOnly ? [] : hardwareRows(invoice, language))], language),
     items_sold: buildItemsSoldList(saleLines, { language }),
     item_count: String(
       pendingOnly

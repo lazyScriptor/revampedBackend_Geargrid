@@ -104,7 +104,7 @@ export const getDashboardKPIs = async (models, filters = {}) => {
   // The days add up to `totalRevenue`.
   const revenueTrend = await models.sequelize.query(
     `SELECT DATE_FORMAT(CONVERT_TZ(payment_date, '+00:00', :offset), '%Y-%m-%d') AS date,
-            SUM(payment_amount) AS revenue
+            SUM(payment_amount - hardware_amount) AS revenue
      FROM PAYMENTS
      WHERE is_voided = 0
        AND payment_date BETWEEN :startDate AND :endDate
@@ -377,9 +377,10 @@ export const getDailyCashFlow = async (models, filters = {}) => {
   const flows = await models.sequelize.query(
     `SELECT
       method,
-      SUM(CASE WHEN payment_amount > 0 THEN payment_amount ELSE 0 END) AS income,
-      SUM(CASE WHEN payment_amount < 0 THEN ABS(payment_amount) ELSE 0 END) AS refunds,
-      SUM(payment_amount) AS net,
+      SUM(CASE WHEN payment_amount > 0 THEN payment_amount - hardware_amount ELSE 0 END) AS income,
+      SUM(CASE WHEN payment_amount < 0 THEN ABS(payment_amount - hardware_amount) ELSE 0 END) AS refunds,
+      SUM(payment_amount - hardware_amount) AS net,
+      SUM(hardware_amount) AS hardware,
       COUNT(*) AS transaction_count
     FROM PAYMENTS
     WHERE is_voided = 0
@@ -402,6 +403,9 @@ export const getDailyCashFlow = async (models, filters = {}) => {
     },
     { totalIncome: 0, totalRefunds: 0, totalNet: 0, totalTransactions: 0 },
   );
+
+  // Money for hardware items: in the drawer, but not rental money.
+  totals.hardware = Math.round(flows.reduce((sum, r) => sum + (parseFloat(r.hardware) || 0), 0) * 100) / 100;
 
   // WalletDeposit = rent paid out of the customer's stored deposit, not cash/card/bank taken today.
   const wallet = flows.find((r) => r.method === "WalletDeposit");

@@ -5,16 +5,19 @@
 //   given_back = refunds
 //   received   = in − given_back
 //
+// Hardware items on a bill are not rental money: their part of a payment is left out here and counted
+// on its own (hardwareItemsService.js).
+//
 // Cancelled (voided) payments never count. A payment counts on its own day, whichever day its bill
 // was written: a payment in December on a November bill is December money.
-import { Op, fn, col } from "sequelize";
+import { Op, fn, literal } from "sequelize";
 
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 
 export const getMoneyReceived = async (models, start, end) => {
   const sum = (sign) =>
     models.Payment.findOne({
-      attributes: [[fn("COALESCE", fn("SUM", col("payment_amount")), 0), "total"]],
+      attributes: [[fn("COALESCE", fn("SUM", literal("payment_amount - hardware_amount")), 0), "total"]],
       where: { is_voided: false, payment_amount: sign, payment_date: { [Op.between]: [start, end] } },
       raw: true,
     });

@@ -1,11 +1,11 @@
-import { Op, QueryTypes, fn, col, literal } from "sequelize";
+import { Op, QueryTypes, fn, literal } from "sequelize";
 import {
   findCustomerIdsBySearch,
   idsForSqlIn,
   isWholeNumber,
 } from "../utils/customerSearch.js";
 import { parseTenantDayRange } from "../utils/dateRange.js";
-import { liveTotalExpr, liveTotalOf } from "../utils/invoiceBalance.js";
+import { liveTotalOf, rentalLiveTotalExpr } from "../utils/invoiceBalance.js";
 import { getMoneyReceived } from "./moneyReceivedService.js";
 
 // ============================================================================
@@ -48,6 +48,10 @@ const buildAmountFilter = (field, minAmount, maxAmount) => {
   return Object.keys(clause).length > 0 ? { [field]: clause } : {};
 };
 
+/** Rental money of one payment: without the part that paid for hardware items. */
+const rentalPart = (p) => Math.round(((Number(p.payment_amount) || 0) - (Number(p.hardware_amount) || 0)) * 100) / 100;
+const RENTAL_PART = "(`Payment`.`payment_amount` - `Payment`.`hardware_amount`)";
+
 const parsePagination = (query) => {
   const page = Math.max(1, parseInt(query.page) || 1);
   const pageSize = Math.min(100, Math.max(1, parseInt(query.pageSize) || 25));
@@ -79,8 +83,8 @@ export const getFilteredInvoices = async (models, query) => {
   const amountParts = [];
   const minA = parseFloat(query.minAmount);
   const maxA = parseFloat(query.maxAmount);
-  if (Number.isFinite(minA)) amountParts.push(literal(`${liveTotalExpr("Invoice")} >= ${minA}`));
-  if (Number.isFinite(maxA)) amountParts.push(literal(`${liveTotalExpr("Invoice")} <= ${maxA}`));
+  if (Number.isFinite(minA)) amountParts.push(literal(`${rentalLiveTotalExpr("Invoice")} >= ${minA}`));
+  if (Number.isFinite(maxA)) amountParts.push(literal(`${rentalLiveTotalExpr("Invoice")} <= ${maxA}`));
   if (amountParts.length) where[Op.and] = amountParts;
 
   if (query.status) {
@@ -111,7 +115,7 @@ export const getFilteredInvoices = async (models, query) => {
       },
       {
         model: models.Payment,
-        attributes: ["payment_id", "invoice_id", "payment_amount", "payment_date", "method", "is_voided"],
+        attributes: ["payment_id", "invoice_id", "payment_amount", "hardware_amount", "payment_date", "method", "is_voided"],
         // Read apart: joined in, a bill with three payments used three places of the page, so pages
         // came up short and a bill at the edge showed only part of what was paid.
         separate: true,
@@ -133,12 +137,14 @@ export const getFilteredInvoices = async (models, query) => {
     const json = inv.toJSON();
     // Voided payments never count, the same as the summary below and the rest of accounting.
     const payments = (json.Payments || []).filter((p) => !p.is_voided);
-    const totalPaid = Math.round(payments.reduce((s, p) => s + parseFloat(p.payment_amount || 0), 0) * 100) / 100;
+    const totalPaid = Math.round(payments.reduce((s, p) => s + rentalPart(p), 0) * 100) / 100;
+    const rentalTotal = Math.round((parseFloat(json.total_amount || 0) - (Number(json.hardware_total) || 0)) * 100) / 100;
     return {
       ...json,
+      total_amount: rentalTotal,
       total_paid: totalPaid,
-      // `total_amount` here is the live total (billed + charges so far), see Invoice.toJSON.
-      outstanding: Math.round((parseFloat(json.total_amount || 0) - totalPaid) * 100) / 100,
+      // `total_amount` here is the live total (billed + charges so far) without the hardware items.
+      outstanding: Math.round((rentalTotal - totalPaid) * 100) / 100,
       payment_count: payments.length,
     };
   });
@@ -156,7 +162,7 @@ export const getFilteredInvoices = async (models, query) => {
   if (count > 0) {
     const matchingInvoices = await models.Invoice.findAll({
       where,
-      attributes: ["invoice_id", "total_amount", "accrued_charges"],
+      attributes: ["invoice_id", "total_amount", "accrued_charges", "hardware_total"],
       include: query.search
         ? [
             {
@@ -177,8 +183,9 @@ export const getFilteredInvoices = async (models, query) => {
       }
     }
 
+    const rentalOf = (inv) => liveTotalOf(inv) - (Number(inv.hardware_total) || 0);
     const accruedSum = uniqueMatching.reduce((acc, inv) => acc + (parseFloat(inv.accrued_charges) || 0), 0);
-    const totalAmountSum = uniqueMatching.reduce((acc, inv) => acc + liveTotalOf(inv), 0);
+    const totalAmountSum = uniqueMatching.reduce((acc, inv) => acc + rentalOf(inv), 0);
     const invoiceIds = uniqueMatching.map((inv) => inv.invoice_id);
 
     const paidByInvoice = new Map();
@@ -188,7 +195,7 @@ export const getFilteredInvoices = async (models, query) => {
           invoice_id: { [Op.in]: invoiceIds },
           is_voided: false,
         },
-        attributes: ["invoice_id", [fn("SUM", col("payment_amount")), "sum_paid"]],
+        attributes: ["invoice_id", [fn("SUM", literal("payment_amount - hardware_amount")), "sum_paid"]],
         group: ["invoice_id"],
         raw: true,
       });
@@ -197,7 +204,7 @@ export const getFilteredInvoices = async (models, query) => {
     const paidOn = (inv) => paidByInvoice.get(Number(inv.invoice_id)) || 0;
     const totalPaidSum = uniqueMatching.reduce((acc, inv) => acc + paidOn(inv), 0);
     // A bill paid too much does not make another bill owe less, the same as everywhere else.
-    const outstandingSum = uniqueMatching.reduce((acc, inv) => acc + Math.max(0, liveTotalOf(inv) - paidOn(inv)), 0);
+    const outstandingSum = uniqueMatching.reduce((acc, inv) => acc + Math.max(0, rentalOf(inv) - paidOn(inv)), 0);
 
     summary = {
       total_amount: Math.round(totalAmountSum * 100) / 100,
@@ -230,6 +237,8 @@ export const getFilteredPayments = async (models, query) => {
 
   const where = {
     is_voided: false,
+    // A payment that only paid for hardware is not rental money.
+    [Op.and]: [literal(`${RENTAL_PART} <> 0`)],
     ...buildDateFilter("payment_date", query.dateFrom, query.dateTo),
     ...buildAmountFilter("payment_amount", query.minAmount, query.maxAmount),
   };
@@ -246,7 +255,7 @@ export const getFilteredPayments = async (models, query) => {
   // Build include with optional customer filter
   const invoiceInclude = {
     model: models.Invoice,
-    attributes: ["invoice_id", "customer_id", "total_amount", "accrued_charges", "status", "issued_date"],
+    attributes: ["invoice_id", "customer_id", "total_amount", "hardware_total", "accrued_charges", "status", "issued_date"],
     include: [
       {
         model: models.Customer,
@@ -279,15 +288,19 @@ export const getFilteredPayments = async (models, query) => {
       subQuery: false,
     }),
     // Every matching payment, not only this page.
-    models.Payment.findAll({ where, attributes: ["payment_amount"], include: [invoiceInclude], subQuery: false }),
+    models.Payment.findAll({ where, attributes: ["payment_amount", "hardware_amount"], include: [invoiceInclude], subQuery: false }),
   ]);
 
-  const cents = amounts.map((p) => Math.round((Number(p.payment_amount) || 0) * 100));
+  const cents = amounts.map((p) => Math.round(rentalPart(p) * 100));
   const moneyIn = cents.reduce((s, c) => s + Math.max(0, c), 0) / 100;
   const givenBack = -cents.reduce((s, c) => s + Math.min(0, c), 0) / 100;
   const summary = { in: moneyIn, given_back: givenBack, received: Math.round((moneyIn - givenBack) * 100) / 100 };
 
-  return { rows, totalCount: count, summary };
+  const rentalRows = rows.map((row) => {
+    const json = typeof row.toJSON === "function" ? row.toJSON() : row;
+    return { ...json, payment_amount: rentalPart(json), hardware_amount: Number(json.hardware_amount) || 0 };
+  });
+  return { rows: rentalRows, totalCount: count, summary };
 };
 
 // ============================================================================
@@ -386,10 +399,10 @@ export const getTransactionJournal = async (models, query) => {
   const countSql = `
     SELECT COUNT(*) as total FROM (
       SELECT p.payment_id as id, p.payment_date as date,
-             CASE WHEN p.payment_amount < 0 THEN 'refund' ELSE 'income' END as type,
-             ABS(p.payment_amount) as amount
+             CASE WHEN (p.payment_amount - p.hardware_amount) < 0 THEN 'refund' ELSE 'income' END as type,
+             ABS((p.payment_amount - p.hardware_amount)) as amount
       FROM PAYMENTS p
-      WHERE p.is_voided = 0 ${dateClause.replace(/\bdate\b/g, "p.payment_date")} ${amountClause.replace(/\bamount\b/g, "ABS(p.payment_amount)")}
+      WHERE p.is_voided = 0 AND (p.payment_amount - p.hardware_amount) <> 0 ${dateClause.replace(/\bdate\b/g, "p.payment_date")} ${amountClause.replace(/\bamount\b/g, "ABS((p.payment_amount - p.hardware_amount))")}
 
       UNION ALL
 
@@ -405,15 +418,15 @@ export const getTransactionJournal = async (models, query) => {
       SELECT
         p.payment_id as id,
         p.payment_date as date,
-        CASE WHEN p.payment_amount < 0 THEN 'refund' ELSE 'income' END as type,
-        CONCAT(CASE WHEN p.payment_amount < 0 THEN 'Refund for Invoice #' ELSE 'Payment for Invoice #' END, p.invoice_id) as description,
+        CASE WHEN (p.payment_amount - p.hardware_amount) < 0 THEN 'refund' ELSE 'income' END as type,
+        CONCAT(CASE WHEN (p.payment_amount - p.hardware_amount) < 0 THEN 'Refund for Invoice #' ELSE 'Payment for Invoice #' END, p.invoice_id) as description,
         CONCAT('INV-', p.invoice_id) as reference,
         p.method as category,
-        ABS(p.payment_amount) as amount,
-        p.payment_amount as signed_amount,
+        ABS((p.payment_amount - p.hardware_amount)) as amount,
+        (p.payment_amount - p.hardware_amount) as signed_amount,
         p.invoice_id as ref_id
       FROM PAYMENTS p
-      WHERE p.is_voided = 0 ${dateClause.replace(/\bdate\b/g, "p.payment_date")} ${amountClause.replace(/\bamount\b/g, "ABS(p.payment_amount)")}
+      WHERE p.is_voided = 0 AND (p.payment_amount - p.hardware_amount) <> 0 ${dateClause.replace(/\bdate\b/g, "p.payment_date")} ${amountClause.replace(/\bamount\b/g, "ABS((p.payment_amount - p.hardware_amount))")}
 
       UNION ALL
 
@@ -488,13 +501,13 @@ export const getChartData = async (models, query) => {
   }
 
   if (query.minAmount) {
-    amountClauseI += ` AND ${liveTotalExpr()} >= :minAmount`;
-    amountClauseP += " AND p.payment_amount >= :minAmount";
+    amountClauseI += ` AND ${rentalLiveTotalExpr()} >= :minAmount`;
+    amountClauseP += " AND (p.payment_amount - p.hardware_amount) >= :minAmount";
     amountClauseE += " AND e.amount >= :minAmount";
   }
   if (query.maxAmount) {
-    amountClauseI += ` AND ${liveTotalExpr()} <= :maxAmount`;
-    amountClauseP += " AND p.payment_amount <= :maxAmount";
+    amountClauseI += ` AND ${rentalLiveTotalExpr()} <= :maxAmount`;
+    amountClauseP += " AND (p.payment_amount - p.hardware_amount) <= :maxAmount";
     amountClauseE += " AND e.amount <= :maxAmount";
   }
 
@@ -516,8 +529,8 @@ export const getChartData = async (models, query) => {
       SUM(income) as income, 
       SUM(expense) as expense 
     FROM (
-      SELECT p.payment_date as date, p.payment_amount as income, 0 as expense
-      FROM PAYMENTS p WHERE p.is_voided = 0 ${dateClauseP} ${searchClauseP} ${amountClauseP}
+      SELECT p.payment_date as date, (p.payment_amount - p.hardware_amount) as income, 0 as expense
+      FROM PAYMENTS p WHERE p.is_voided = 0 AND (p.payment_amount - p.hardware_amount) <> 0 ${dateClauseP} ${searchClauseP} ${amountClauseP}
       UNION ALL
       SELECT e.date as date, 0 as income, e.amount as expense
       FROM EXPENSES e WHERE 1=1 ${dateClauseE} ${amountClauseE}
@@ -536,15 +549,15 @@ export const getChartData = async (models, query) => {
 
   // 3. Invoices by Status
   const invoicesByStatusSql = `
-    SELECT i.status as name, SUM(${liveTotalExpr()}) as value, COUNT(*) as count
+    SELECT i.status as name, SUM(${rentalLiveTotalExpr()}) as value, COUNT(*) as count
     FROM INVOICES i WHERE i.is_deleted = 0 ${dateClauseI} ${searchClauseI} ${amountClauseI} ${statusClauseI}
     GROUP BY i.status
   `;
 
   // 4. Payments by Method
   const paymentsByMethodSql = `
-    SELECT p.method as name, SUM(p.payment_amount) as value
-    FROM PAYMENTS p WHERE p.is_voided = 0 ${dateClauseP} ${searchClauseP} ${amountClauseP}
+    SELECT p.method as name, SUM((p.payment_amount - p.hardware_amount)) as value
+    FROM PAYMENTS p WHERE p.is_voided = 0 AND (p.payment_amount - p.hardware_amount) <> 0 ${dateClauseP} ${searchClauseP} ${amountClauseP}
     GROUP BY p.method
     ORDER BY value DESC
   `;

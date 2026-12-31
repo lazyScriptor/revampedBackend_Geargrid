@@ -1,5 +1,6 @@
 import { Op } from "sequelize";
 import { findCustomerIdsBySearch, isWholeNumber } from "../utils/customerSearch.js";
+import { cleanHardwareItems } from "./hardwareItemsService.js";
 import AppError from "../utils/AppError.js";
 import { getCollectionsSettings } from "./collectionsSettingsService.js";
 import { getRentalDaySettings } from "./rentalDaySettingsService.js";
@@ -137,6 +138,7 @@ export const createDispatchInvoice = async (models, payload, userId) => {
     risk_approval,
     effectivePermissions,
   } = payload;
+  const hardware = cleanHardwareItems(payload.hardware_items);
   const heldDoc = normalizeHeldDocumentType(held_document_type);
   const fees = payload.fees || {};
   const issuedDate = resolveIssuedDate(payload.issued_date);
@@ -151,6 +153,9 @@ export const createDispatchInvoice = async (models, payload, userId) => {
 
   if (!hasRentalItems && !hasSaleItems) {
     throw new AppError("Invoice must contain at least one item.", 400);
+  }
+  if (hardware.total > 0 && !hasRentalItems) {
+    throw new AppError("Hardware items go on a bill with a machine.", 400);
   }
   // Goods only: a sale bill. Machines (with or without goods): the rental path below, which also
   // runs the goods step when sale_items are present (a mixed bill).
@@ -394,10 +399,11 @@ export const createDispatchInvoice = async (models, payload, userId) => {
       };
     });
 
-    const grandTotal = Math.max(
+    // The discount is for the rental; it never takes from the hardware.
+    const grandTotal = Math.round((Math.max(
       0,
       subTotal + (fees.transport || 0) - (fees.discount || 0),
-    );
+    ) + hardware.total) * 100) / 100;
     // What the machines come to after the bill discount (a rental-only bill carries all of it).
     const rentalTotalOnly = Math.max(0, Math.round((subTotal - (fees.discount || 0)) * 100) / 100);
     // A mixed bill's one payment can also arrive the way the sale path sends it.
@@ -442,6 +448,7 @@ export const createDispatchInvoice = async (models, payload, userId) => {
         sub_total: subTotal,
         bill_kind: isMixed ? "mixed" : "rental",
         rental_total: rentalTotalOnly,
+        ...(hardware.total > 0 ? { hardware_total: hardware.total, hardware_items: hardware.items } : {}),
         ...(job_site ? { job_site: String(job_site).trim().slice(0, 120) } : {}),
         ...(customer_po ? { customer_po: String(customer_po).trim().slice(0, 60) } : {}),
         number_of_days_of_the_bill: Math.max(
@@ -536,7 +543,7 @@ export const createDispatchInvoice = async (models, payload, userId) => {
           transport_fee: fromCents(transportCents),
           rental_total: rentalTotal,
           sale_total: saleTotal,
-          total_amount: fromCents(billTotalCents),
+          total_amount: fromCents(billTotalCents + toCents(hardware.total)),
         },
         { transaction: t },
       );
@@ -593,6 +600,7 @@ export const createDispatchInvoice = async (models, payload, userId) => {
           items,
           fees,
           ...(riskAllowed ? { risk_allowed: riskAllowed } : {}),
+          ...(hardware.total > 0 ? { hardware_items: hardware.items } : {}),
           ...(isMixed ? { bill_kind: "mixed", sale_items_count: mixedSoldCount } : {}),
           ...(issuedDate ? { issued_date: issuedDate.toISOString() } : {}),
         },
@@ -1930,7 +1938,8 @@ export const updateInvoiceFees = async (models, invoiceId, payload, userId) => {
       newTransport -
       newDiscount;
 
-    if (newTotal < 0) throw new AppError("The discount cannot be larger than the invoice total.", 400);
+    // The discount is for the rental; it never takes from the hardware.
+    if (newTotal < (Number(invoice.hardware_total) || 0)) throw new AppError("The discount cannot be larger than the invoice total.", 400);
 
     // A change of discount falls on the rental part only: goods keep the discount shares they were
     // sold with, so sale_total never moves after the sale. (Sale-only bills have no rental part.)
@@ -2449,6 +2458,7 @@ export const getDeviceInvoiceSummary = async (models, device, invoiceId) => {
       };
     }),
     sale_lines,
+    hardware_amount: canSeeMoney ? round2(invoice.hardware_total || 0) : null,
     total_amount: canSeeMoney ? total_amount : null,
     paid_amount: canSeeMoney ? paid_amount : null,
     balance_due: canSeeMoney ? balance_due : null,

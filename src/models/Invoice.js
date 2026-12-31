@@ -1,4 +1,5 @@
 import { DataTypes } from "sequelize";
+import { parseJsonField } from "../utils/jsonFields.js";
 import { returnableBaseQty, returnableQty, returnedTotalOf } from "../utils/saleReturnMath.js";
 
 export const HELD_DOCUMENT_TYPES = ["nic", "driving_licence", "passport"];
@@ -111,6 +112,15 @@ export default (sequelize) => {
         type: DataTypes.DECIMAL(12, 2),
         allowNull: false,
         defaultValue: 0,
+      },
+      // Hardware typed on a rental bill: in total_amount, never in the rental accounts (hardwareItemsService.js).
+      hardware_total: { type: DataTypes.DECIMAL(12, 2), allowNull: false, defaultValue: 0 },
+      hardware_items: {
+        type: DataTypes.JSON,
+        allowNull: true,
+        get() {
+          return parseJsonField(this.getDataValue("hardware_items"), null);
+        },
       },
       job_site: { type: DataTypes.STRING(120), allowNull: true },
       customer_po: { type: DataTypes.STRING(60), allowNull: true },

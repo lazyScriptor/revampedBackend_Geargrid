@@ -1,3 +1,4 @@
+import { getHardwareAccounts } from "../services/hardwareItemsService.js";
 import * as accountingService from "../services/accountingService.js";
 import { getCachedTenantConnection } from "../config/database.js";
 import { initTenantModels } from "../models/index.js";
@@ -28,6 +29,12 @@ export const getPayments = catchAsync(async (req, res) => {
 // GET /accounting/expenses
 export const getExpenses = catchAsync(async (req, res) => {
   const result = await accountingService.getFilteredExpenses(getModels(req), withTenantTz(req));
+  res.status(200).json({ status: "success", data: result });
+});
+
+// GET /accounting/hardware: hardware items on rental bills, kept apart from the rental money
+export const getHardware = catchAsync(async (req, res) => {
+  const result = await getHardwareAccounts(getModels(req), withTenantTz(req));
   res.status(200).json({ status: "success", data: result });
 });
 

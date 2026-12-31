@@ -24,6 +24,9 @@ export const PAID_PER_INVOICE_SQL = `(
 /** SQL expression for what an invoice comes to so far (billed + charges so far for machines still out). */
 export const liveTotalExpr = (inv = "i") => `(${inv}.total_amount + COALESCE(${inv}.accrued_charges, 0))`;
 
+/** The same without the hardware items on the bill: what the rental accounts count. */
+export const rentalLiveTotalExpr = (inv = "i") => `(${liveTotalExpr(inv)} - COALESCE(${inv}.hardware_total, 0))`;
+
 /** SQL: units of a line not yet back (borrowed − returned good − returned defective). */
 export const unitsOutExpr = (line = "il") =>
   `GREATEST(0, ${line}.borrow_quantity - COALESCE(${line}.good_returned_qty, 0) - COALESCE(${line}.defective_returned_qty, 0))`;

@@ -1,4 +1,5 @@
 import { DataTypes } from "sequelize";
+import { shareHardwarePayments } from "../services/hardwareItemsService.js";
 
 export default (sequelize) => {
   const Payment = sequelize.define(
@@ -23,6 +24,8 @@ export default (sequelize) => {
       voided_by_user_id: { type: DataTypes.INTEGER, allowNull: true },
       // The advance taken when the invoice was written (the cash locker holds cash advances until the invoice is completed).
       is_advance: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+      // The part of this payment that paid for hardware items; the rest is rental money.
+      hardware_amount: { type: DataTypes.DECIMAL(12, 2), allowNull: false, defaultValue: 0 },
       settlement_id: { type: DataTypes.INTEGER, allowNull: true },
     },
     {
@@ -32,6 +35,11 @@ export default (sequelize) => {
       // an INNER JOIN and hides invoices with no payments. Voided payments belong
       // to deleted invoices or were cancelled one by one: every sum must filter is_voided explicitly.
     },
+  );
+  const share = (payment, options) => shareHardwarePayments(sequelize.models, payment.invoice_id, options.transaction);
+  Payment.addHook("afterCreate", "hardware", share);
+  Payment.addHook("afterUpdate", "hardware", (payment, options) =>
+    payment.changed("is_voided") || options.fields?.includes("is_voided") || options.fields?.includes("payment_amount") ? share(payment, options) : undefined,
   );
   return Payment;
 };

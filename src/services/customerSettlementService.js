@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { Op, QueryTypes } from "sequelize";
+import { shareHardwarePayments } from "./hardwareItemsService.js";
 import AppError from "../utils/AppError.js";
 import { parseJsonField } from "../utils/jsonFields.js";
 import {
@@ -911,7 +912,7 @@ export const previewSettlement = async (
     if (d.amount !== undefined && d.amount !== null) {
       added = round2(Number(d.amount));
     } else if (d.pct !== undefined && d.pct !== null) {
-      const base = Number(inv.total_amount || 0) + Number(inv.discount_amount || 0);
+      const base = Number(inv.total_amount || 0) + Number(inv.discount_amount || 0) - Number(inv.hardware_total || 0);
       added = round2((base * Number(d.pct)) / 100);
     }
     if (!Number.isFinite(added) || added < 0) {
@@ -1039,7 +1040,7 @@ export const previewSettlement = async (
     const disc = discountByInvoice.get(invId) || null;
     const discountAdded = disc ? disc.added : 0;
     const afterBilledTotal = round2(afterBilledPreDiscount - discountAdded);
-    if (afterBilledTotal < 0) {
+    if (afterBilledTotal < round2(inv.hardware_total)) {
       throw new AppError(`Discount on INV-${invId} exceeds the bill total.`, 400);
     }
     const afterLiveTotal = round2(afterBilledTotal + afterAccrued);
@@ -1839,6 +1840,13 @@ export const voidSettlement = async (models, settlementId, userId, { reason = nu
       { is_voided: true, voided_at: now },
       { where: { settlement_id: sid, is_voided: false }, transaction: t },
     );
+    // A bulk update runs no hooks: share the payments that are left between rent and hardware.
+    const touched = await models.Payment.findAll({
+      where: { settlement_id: sid },
+      attributes: ["invoice_id"],
+      transaction: t,
+    });
+    for (const invoice_id of new Set((touched ?? []).map((p) => p.invoice_id))) await shareHardwarePayments(models, invoice_id, t);
 
     await settlement.update(
       {
