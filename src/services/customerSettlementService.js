@@ -13,6 +13,7 @@ import {
 } from "../utils/invoiceBalance.js";
 import {
   chargeableLateDays,
+  shopMoment,
   dayInShopTz,
   isOpenEndedLine,
   dueDateOf,
@@ -56,7 +57,7 @@ const formatCustomerName = (c) => {
 
 const resolvePastOrToday = (value, label, now = new Date()) => {
   if (value === undefined || value === null || value === "") return now;
-  const date = new Date(value);
+  const date = shopMoment(value, now);
   if (Number.isNaN(date.getTime())) {
     throw new AppError(`The ${label} is not a valid date.`, 400);
   }

@@ -73,7 +73,7 @@ const ISSUED_DATE_FUTURE_SLACK_MS = 5 * 60 * 1000;
  */
 export const resolveIssuedDate = (value, now = new Date()) => {
   if (value === undefined || value === null || value === "") return null;
-  const date = new Date(value);
+  const date = shopMoment(value, now);
   if (Number.isNaN(date.getTime())) throw new AppError("The bill date is not a valid date.", 400);
   if (date.getTime() > now.getTime() + ISSUED_DATE_FUTURE_SLACK_MS) {
     throw new AppError("The bill date cannot be in the future.", 400);
@@ -82,7 +82,7 @@ export const resolveIssuedDate = (value, now = new Date()) => {
 };
 
 // Rental day maths lives in utils/rentalDays.js (re-exported here for existing callers).
-import { chargeableLateDays, dayInShopTz, hasDueDate, isOpenEndedLine, lineOutMoment, openEndedExtraDays, periodCharge, wholeDaysBetween } from "../utils/rentalDays.js";
+import { chargeableLateDays, dayInShopTz, hasDueDate, isOpenEndedLine, lineOutMoment, openEndedExtraDays, periodCharge, shopMoment, wholeDaysBetween } from "../utils/rentalDays.js";
 export { wholeDaysBetween, lateDays, isOpenEndedLine, lineOutMoment, elapsedRentalDays, openEndedExtraDays, periodCharge, chargeableLateDays, contractDays } from "../utils/rentalDays.js";
 
 const maybeRecordActivity = async (models, event, opts) => {
@@ -108,7 +108,7 @@ const recordPaymentTaken = (models, { invoiceId, customerId, userId, amount, at 
 
 const resolvePastOrTodayDate = (value, label, now = new Date()) => {
   if (value === undefined || value === null || value === "") return now;
-  const date = new Date(value);
+  const date = shopMoment(value, now);
   if (Number.isNaN(date.getTime())) {
     throw new AppError(`The ${label} is not a valid date.`, 400);
   }

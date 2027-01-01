@@ -104,7 +104,8 @@ const validateOccurredAt = async (
   rawOccurredAt,
   { userId, effectivePermissions, settings, now = new Date() },
 ) => {
-  const occurredAt = rawOccurredAt ? new Date(rawOccurredAt) : now;
+  // Today sent as a bare day means now (read as UTC it would be 05:30, "the future" before that).
+  const occurredAt = rawOccurredAt && rawOccurredAt !== dayInShopTz(now) ? new Date(rawOccurredAt) : now;
   if (Number.isNaN(occurredAt.getTime())) {
     throw new AppError("Invalid occurred_at date.", 400);
   }

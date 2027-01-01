@@ -66,6 +66,14 @@ export const isOpenEndedLine = (line) => {
 };
 const SHOP_TZ = "Asia/Colombo";
 export const dayInShopTz = (d) => new Intl.DateTimeFormat("en-CA", { timeZone: SHOP_TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+/**
+ * A date as typed or sent. A bare day ("2027-01-02") is a day in the shop, not midnight in London:
+ * read as UTC it is 05:30 here, so before 05:30 "today" looked like the future and returns were
+ * refused. Today therefore means this moment; earlier days keep their usual reading.
+ */
+export const shopMoment = (value, now = new Date()) =>
+  typeof value === "string" && value.trim() === dayInShopTz(now) ? new Date(now) : new Date(value);
+
 const clockInShopTz = (d) =>
   new Intl.DateTimeFormat("en-GB", { timeZone: SHOP_TZ, hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }).format(d);
 
