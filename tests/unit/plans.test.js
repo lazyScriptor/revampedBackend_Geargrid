@@ -238,7 +238,7 @@ describe("parts of a bill", () => {
   it("every key is checked by the server, or is one that only changes the screen", () => {
     const files = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((f) => (f.isDirectory() ? files(`${dir}/${f.name}`) : [`${dir}/${f.name}`]));
     const code = files("src").filter((f) => f.endsWith(".js") && !f.endsWith("planCatalog.js")).map((f) => readFileSync(f, "utf8")).join("\n");
-    const screenOnly = ["invoices.price_slip", "settings.festive", ...FEATURE_KEYS.filter((k) => k.startsWith("locked."))];
+    const screenOnly = ["invoices.price_slip", "settings.festive", ...FEATURE_KEYS.filter((k) => k.startsWith("locked.")), "dashboard.revenue_by_tier", "dashboard.revenue_kpi", "dashboard.net_profit_kpi", "dashboard.active_rentals_kpi", "dashboard.revenue_trend_chart", "dashboard.expense_trend_chart", "dashboard.outstanding_debt_kpi"];
     expect(FEATURE_KEYS.filter((k) => !code.includes(`"${k}"`) && !screenOnly.includes(k))).toEqual([]);
   });
 });

@@ -20,6 +20,10 @@ export const listActivity = catchAsync(async (req, res) => {
   res.status(200).json({ status: "success", data });
 });
 
+export const getTodayCounts = catchAsync(async (req, res) => {
+  res.status(200).json({ status: "success", data: await activityService.getTodayCounts(getModels(req)) });
+});
+
 export const getActivitySummary = catchAsync(async (req, res) => {
   const data = await activityService.getActivitySummary(getModels(req), req.query, {
     userId: req.user.userId,

@@ -19,6 +19,7 @@ router.put("/settings", activityOn, requirePermission("config:manage"), activity
 router.get("/saved-filters", activityOn, requirePermission("activity:view"), activityController.listSavedFilters);
 router.post("/saved-filters", activityOn, requirePermission("activity:view"), activityController.createSavedFilter);
 router.delete("/saved-filters/:id", activityOn, requirePermission("activity:view"), activityController.deleteSavedFilter);
+router.get("/counts", requireFeature("activity", "activity.counts"), requirePermission("activity:view"), activityController.getTodayCounts);
 router.get("/summary", activityOn, requirePermission("activity:view"), activityController.getActivitySummary);
 router.get("/export", activityOn, requirePermission("activity:view"), activityController.exportActivity);
 router.post("/read", activityOn, requirePermission("activity:view"), activityController.markRead);

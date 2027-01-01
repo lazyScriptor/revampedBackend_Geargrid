@@ -1,6 +1,14 @@
 import { Op } from "sequelize";
 import { emitToUser } from "../sockets/emitters.js";
+import { getTenantPlan } from "./planService.js";
 import AppError from "../utils/AppError.js";
+
+/** Bell messages every shop gets. The rest tell what happened in the shop, which is the Activity part of a plan. */
+const ALWAYS_TOLD = new Set(["data_arena", "ask_geargrid", "cash_locker", "retail_integrity", "approval", "phone_assistant"]);
+const leftOutOfPlan = async (models, category) => {
+  const dbName = models.sequelize?.config?.database;
+  return Boolean(dbName) && !ALWAYS_TOLD.has(category) && (await getTenantPlan(dbName))?.features.activity === false;
+};
 
 const sanitize = (row) => (row && typeof row.toJSON === "function" ? row.toJSON() : row);
 
@@ -73,6 +81,8 @@ export const createNotification = async (
   if (!userId || !title) {
     throw new Error("createNotification requires userId and title");
   }
+
+  if (await leftOutOfPlan(models, category)) return null;
 
   const row = await models.Notification.create({
     user_id: userId,

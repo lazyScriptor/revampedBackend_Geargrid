@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { protect, requirePermission } from "../middlewares/authMiddleware.js";
+import { requireFeature } from "../middlewares/planMiddleware.js";
 import * as dashboardController from "../controllers/dashboardController.js";
 import { freshAccruals } from "../services/accrualService.js";
 
@@ -14,12 +15,13 @@ router.get("/config",               dashboardController.getConfig);
 router.patch("/preferences",        dashboardController.syncPreferences);
 router.delete("/preferences",       dashboardController.deletePreference);
 router.get("/kpis",                 dashboardController.getKPIs);
-router.get("/utilization-sparkline",dashboardController.getUtilizationSparkline);
-router.get("/returns-today",        dashboardController.getReturnsDueToday);
-router.get("/maintenance-queue",    dashboardController.getMaintenanceQueue);
-router.get("/equipment-insights",   requirePermission("inventory_permission"), dashboardController.getEquipmentInsights);
+router.get("/utilization-sparkline", requireFeature("dashboard.utilization_sparkline"), dashboardController.getUtilizationSparkline);
+router.get("/returns-today", requireFeature("dashboard.returns_today"), dashboardController.getReturnsDueToday);
+router.get("/maintenance-queue", requireFeature("dashboard.maintenance_queue"), dashboardController.getMaintenanceQueue);
+router.get("/equipment-insights", requireFeature("dashboard.category_revenue", "dashboard.top_earning_machines", "dashboard.idle_machines"), requirePermission("inventory_permission"), dashboardController.getEquipmentInsights);
 router.get(
   "/open-invoices",
+  (req, res, next) => requireFeature(req.query.view === "money" ? "dashboard.open_money" : "dashboard.open_returns")(req, res, next),
   (req, res, next) =>
     req.query.view === "money"
       ? requirePermission("inventory_permission")(req, res, next)

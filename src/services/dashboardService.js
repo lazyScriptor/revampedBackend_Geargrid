@@ -10,6 +10,7 @@ import {
   unitsOutExpr,
   lineStillOutSql,
 } from "../utils/invoiceBalance.js";
+import { getTenantPlan } from "./planService.js";
 import AppError from "../utils/AppError.js";
 import {
   computeCallFilterCounts,
@@ -72,6 +73,13 @@ export const WIDGET_CATALOG = [
     widget_key: "revenue_trend_chart",
     display_name: "Revenue Trend",
     description: "30-day daily revenue bar chart",
+    required_permission: null,
+    default_w: 6, default_h: 3, min_w: 4, min_h: 3,
+  },
+  {
+    widget_key: "expense_trend_chart",
+    display_name: "Money Out Each Day",
+    description: "Everything written down in Expenses, by day",
     required_permission: null,
     default_w: 6, default_h: 3, min_w: 4, min_h: 3,
   },
@@ -153,6 +161,24 @@ export const DEFAULT_LAYOUT = [
   { i: "open_returns",        x: 6, y: 9, w: 6, h: 4 },
 ];
 
+/** The cards this shop's plan has. An unknown plan has them all. */
+const cardsInPlan = async (models) => {
+  const features = (await getTenantPlan(models?.sequelize?.config?.database))?.features;
+  return WIDGET_CATALOG.filter((w) => features?.[`dashboard.${w.widget_key}`] !== false);
+};
+
+const hasShownCard = (layout, cards) => Array.isArray(layout) && layout.some((l) => cards.some((c) => c.widget_key === l.i));
+
+/** The first dashboard. With cards switched off, the ones left sit two to a row with no holes. */
+export const startLayout = (cards) => {
+  const on = new Set(cards.map((c) => c.widget_key));
+  if (DEFAULT_LAYOUT.every((l) => on.has(l.i))) return DEFAULT_LAYOUT;
+  const isChart = (key) => key.endsWith("_chart");
+  const known = new Set([...DEFAULT_LAYOUT.map((l) => l.i), "expense_trend_chart"]);
+  const keys = cards.map((c) => c.widget_key).filter((k) => known.has(k));
+  return [...keys.filter(isChart), ...keys.filter((k) => !isChart(k))].map((i, n) => ({ i, x: (n % 2) * 6, y: Math.floor(n / 2) * 4, w: 6, h: 4 }));
+};
+
 // Called per request so "today" is recomputed each time. Previously this was
 // an IIFE that froze the default to the server's boot time and the server's
 // UTC date — both wrong for long-lived processes and for tenants east of UTC.
@@ -169,35 +195,37 @@ const buildDefaultFilters = (tenantTz) => ({
 // ============================================================================
 export const getConfig = async (models, userId, tenantTz) => {
   const defaults = buildDefaultFilters(tenantTz);
+  const widgetCatalog = await cardsInPlan(models);
   const pref = await models.UserDashboardPreference.findOne({ where: { user_id: userId } });
 
-  if (pref?.custom_layout_json?.length > 0) {
+  if (hasShownCard(pref?.custom_layout_json, widgetCatalog)) {
     return {
       layout: pref.custom_layout_json,
       savedFilters: pref.saved_filters_json || defaults,
-      widgetCatalog: WIDGET_CATALOG,
+      widgetCatalog,
       source: "user",
     };
   }
 
   // Fallback: find any active template for the user's roles (handled by controller passing roleId)
   return {
-    layout: DEFAULT_LAYOUT,
+    layout: startLayout(widgetCatalog),
     savedFilters: defaults,
-    widgetCatalog: WIDGET_CATALOG,
+    widgetCatalog,
     source: "default",
   };
 };
 
 export const getConfigForRole = async (models, userId, roleId, tenantTz) => {
   const defaults = buildDefaultFilters(tenantTz);
+  const widgetCatalog = await cardsInPlan(models);
   const pref = await models.UserDashboardPreference.findOne({ where: { user_id: userId } });
 
-  if (pref?.custom_layout_json?.length > 0) {
+  if (hasShownCard(pref?.custom_layout_json, widgetCatalog)) {
     return {
       layout: pref.custom_layout_json,
       savedFilters: pref.saved_filters_json || defaults,
-      widgetCatalog: WIDGET_CATALOG,
+      widgetCatalog,
       source: "user",
     };
   }
@@ -206,11 +234,11 @@ export const getConfigForRole = async (models, userId, roleId, tenantTz) => {
     const template = await models.DashboardTemplate.findOne({
       where: { role_id: roleId, is_active: true },
     });
-    if (template) {
+    if (hasShownCard(template?.layout_json, widgetCatalog)) {
       return {
         layout: template.layout_json,
         savedFilters: defaults,
-        widgetCatalog: WIDGET_CATALOG,
+        widgetCatalog,
         source: "role_template",
         template_id: template.template_id,
       };
@@ -218,9 +246,9 @@ export const getConfigForRole = async (models, userId, roleId, tenantTz) => {
   }
 
   return {
-    layout: DEFAULT_LAYOUT,
+    layout: startLayout(widgetCatalog),
     savedFilters: defaults,
-    widgetCatalog: WIDGET_CATALOG,
+    widgetCatalog,
     source: "default",
   };
 };
@@ -246,18 +274,35 @@ export const syncPreferences = async (models, userId, { layout, filters }) => {
 // 3. DASHBOARD KPIs (delegates to reportService + adds active rental count)
 // ============================================================================
 export const getKPIs = async (models, filters = {}) => {
-  const [baseKpis, activeCount, waitingCount] = await Promise.all([
+  const [cards, baseKpis, activeCount, waitingCount] = await Promise.all([
+    cardsInPlan(models),
     reportService.getDashboardKPIs(models, filters),
     models.Invoice.count({ where: { status: "Active" } }),
     models.Invoice.count({ where: { status: "PendingPayment" } }),
   ]);
 
-  return {
+  const all = {
     ...baseKpis,
     activeRentalsCount: activeCount, // machines still out
     waitingBillsCount: waitingCount, // everything is back, the bill is not finished
     openBillsCount: activeCount + waitingCount, // the same bills `outstandingDebt` is counted on
   };
+
+  // Only the numbers of the cards this shop has leave the server.
+  const shown = new Set(cards.flatMap((c) => CARD_NUMBERS[c.widget_key] ?? []));
+  const kept = new Set(Object.values(CARD_NUMBERS).flat());
+  return Object.fromEntries(Object.entries(all).filter(([k]) => !kept.has(k) || shown.has(k)));
+};
+
+/** Which of the `/kpis` numbers each card draws. */
+const MONEY_IN = ["totalRevenue", "grossRevenue", "totalRefunds", "revenueTrend"];
+const CARD_NUMBERS = {
+  revenue_kpi: MONEY_IN,
+  revenue_trend_chart: MONEY_IN,
+  expense_trend_chart: ["expenseTrend"],
+  net_profit_kpi: ["totalRevenue", "totalExpenses", "capitalPurchases", "depreciation", "netProfit", "expensesEntered"],
+  outstanding_debt_kpi: ["outstandingDebt", "outstandingBilled", "outstandingRunning", "openBillsCount"],
+  active_rentals_kpi: ["activeRentalsCount", "waitingBillsCount", "openBillsCount"],
 };
 
 // ============================================================================

@@ -116,6 +116,19 @@ export const getDashboardKPIs = async (models, filters = {}) => {
     },
   );
 
+  // --- Money out per day: everything written down in Expenses, a machine bought included ---
+  const expenseTrend = await models.sequelize.query(
+    `SELECT DATE_FORMAT(CONVERT_TZ(date, '+00:00', :offset), '%Y-%m-%d') AS date, SUM(amount) AS expense
+     FROM EXPENSES
+     WHERE date BETWEEN :startDate AND :endDate
+     GROUP BY 1
+     ORDER BY 1 ASC`,
+    {
+      replacements: { startDate: utcSql(startDate), endDate: utcSql(endDate), offset: tenantOffset(tenantTz, endDate) },
+      type: models.sequelize.constructor.QueryTypes.SELECT,
+    },
+  );
+
   return {
     totalRevenue: fin.netRevenue, // net of refunds — same definition as the P&L
     grossRevenue: fin.grossRevenue,
@@ -129,6 +142,7 @@ export const getDashboardKPIs = async (models, filters = {}) => {
     outstandingBilled: Math.round((outstandingDebt - outstandingRunning) * 100) / 100,
     outstandingRunning,
     revenueTrend,
+    expenseTrend,
   };
 };
 

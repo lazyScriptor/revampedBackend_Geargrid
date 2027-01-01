@@ -6,7 +6,7 @@
 // switch changes nothing until someone turns it off.
 //
 // Everything not listed (making and finishing bills, taking payments and returns, customers,
-// machines, printing, the dashboard, users) is the product itself and is never switched off.
+// machines, printing, users) is the product itself and is never switched off.
 export const TIERS = ["Basic", "Pro", "Enterprise"];
 
 export const FEATURE_GROUPS = [
@@ -41,6 +41,17 @@ export const FEATURE_GROUPS = [
     { key: "messages" },
     { key: "phone_assistant" },
     { key: "activity" },
+    // Without the Activity page: only how many bills and payments there are today.
+    { key: "activity.counts" },
+  ] },
+  // One switch for each dashboard card (WIDGET_CATALOG in dashboardService.js).
+  { key: "dashboard", features: [
+    { key: "dashboard.revenue_trend_chart" }, { key: "dashboard.expense_trend_chart" },
+    { key: "dashboard.outstanding_debt_kpi" }, { key: "dashboard.returns_today" },
+    { key: "dashboard.revenue_kpi" }, { key: "dashboard.net_profit_kpi" }, { key: "dashboard.active_rentals_kpi" },
+    { key: "dashboard.open_money" }, { key: "dashboard.open_returns" }, { key: "dashboard.utilization_sparkline" },
+    { key: "dashboard.category_revenue" }, { key: "dashboard.top_earning_machines" }, { key: "dashboard.idle_machines" },
+    { key: "dashboard.maintenance_queue", requires: "maintenance" }, { key: "dashboard.revenue_by_tier", requires: "customers.levels" },
   ] },
   { key: "data", features: [
     { key: "data.imports" }, { key: "data.add_machines" }, { key: "data.equipment_sheet" }, { key: "data.exports" },
@@ -66,7 +77,7 @@ export const DEFAULT_ASK_CREDITS = 1000;
 const MAX_ASK_CREDITS = 1_000_000;
 
 /** Every shop had these before they got a switch, plus what every tier gets from the start. */
-const BASIC_ON = FEATURE_KEYS.filter((k) => /^(invoices|customers|settings|locked)\./.test(k) || k === "activity" || k === "ask_geargrid");
+const BASIC_ON = FEATURE_KEYS.filter((k) => /^(invoices|customers|settings|locked)\./.test(k) || k === "activity" || k === "activity.counts" || k === "ask_geargrid");
 
 const allOn = () => Object.fromEntries(FEATURE_KEYS.map((k) => [k, true]));
 // An Enterprise shop has these screens. One switched off for it was meant to be gone, not advertised.
@@ -86,6 +97,11 @@ export const DEFAULT_PLANS = {
       "reports.customers": true,
       "reports.invoices": true,
       messages: true,
+      // Two charts and two cards.
+      "dashboard.revenue_trend_chart": true,
+      "dashboard.expense_trend_chart": true,
+      "dashboard.outstanding_debt_kpi": true,
+      "dashboard.returns_today": true,
     },
   },
   Pro: {

@@ -780,6 +780,18 @@ export const listActivity = async (models, query = {}, { userId, roleIds = null 
   };
 };
 
+/** How many bills were made and payments taken today. Numbers only: no names, no amounts. */
+export const getTodayCounts = async (models) => {
+  const { timezone } = await getActivitySettings(models);
+  const { from, to } = parseDateRange({ date: "today" }, timezone);
+  const today = { [Op.between]: [from, to] };
+  const [bills, payments] = await Promise.all([
+    models.ActivityEvent.count({ where: { type: { [Op.in]: ["invoice_created", "backdated_bill"] }, occurred_at: today }, distinct: true, col: "invoice_id" }),
+    models.Payment.count({ where: { is_voided: false, payment_amount: { [Op.gt]: 0 }, [Op.or]: [{ entered_at: today }, { entered_at: null, payment_date: today }] } }),
+  ]);
+  return { bills, payments };
+};
+
 export const getActivitySummary = async (
   models,
   query = {},
