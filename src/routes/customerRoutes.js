@@ -18,7 +18,7 @@ import { freshAccruals } from "../services/accrualService.js";
 import catchAsync from "../utils/catchAsync.js";
 import { getCachedTenantConnection } from "../config/database.js";
 import { initTenantModels } from "../models/index.js";
-import { getCallToday, getNewBillRisk } from "../services/customerRiskService.js";
+import { getCallToday, getNewBillRisk, savePaymentPlan, stopPaymentPlan } from "../services/customerRiskService.js";
 import { refuseOffSettlementParts, requireFeature } from "../middlewares/planMiddleware.js";
 import customerPhotoRoutes from "./customerPhotoRoutes.js";
 import { findCustomerByNic } from "../utils/nic.js";
@@ -106,6 +106,29 @@ router.get(
   catchAsync(async (req, res) => {
     const data = await getNewBillRisk(modelsOf(req), { customerId: req.params.id, forCustomerId: req.query.for });
     res.status(200).json({ status: "success", data });
+  }),
+);
+
+// Paying in parts: an amount every week, two weeks or month until the bills owed now are paid
+const plansOn = requireFeature("customers.risk", "customers.call_today");
+const canAgree = requirePermission("calls:view", "customer:edit");
+router.put(
+  "/:id/payment-plan",
+  plansOn,
+  canAgree,
+  catchAsync(async (req, res) => {
+    const { amount, every, first_on } = req.body || {};
+    const plan = await savePaymentPlan(modelsOf(req), { customerId: req.params.id, amount, every, firstOn: first_on, userId: req.user.userId });
+    res.status(200).json({ status: "success", data: { plan } });
+  }),
+);
+router.delete(
+  "/:id/payment-plan",
+  plansOn,
+  canAgree,
+  catchAsync(async (req, res) => {
+    await stopPaymentPlan(modelsOf(req), { customerId: req.params.id });
+    res.status(200).json({ status: "success", data: null });
   }),
 );
 

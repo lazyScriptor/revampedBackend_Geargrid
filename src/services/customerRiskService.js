@@ -14,6 +14,7 @@ import {
   owedExpr,
 } from "../utils/invoiceBalance.js";
 import { refreshAccruals } from "./accrualService.js";
+import { PLAN_STEPS, loadPlans } from "./paymentPlanService.js";
 import { loadCustomerCallSummaries } from "./callSummaryHelper.js";
 import { listApprovers, verifyApproverPin } from "../modules/retail/index.js";
 
@@ -102,15 +103,26 @@ export const billStanding = (bill, today) => {
 export const creditLimit = (paidBefore, settings) =>
   Math.min(settings.limitMax, Math.max(settings.limitMin, Math.floor(Math.max(0, Number(paidBefore) || 0) / 2)));
 
-/** Pure: the customer's open bills and what they paid before → their colour. */
-export const standingOf = ({ bills = [], paidBefore = 0, billCount = 0, blocked = false }, settings, today) => {
+/** The plan as the screens get it. */
+const planView = ({ invoice_ids: _bills, ...plan }) => plan;
+
+/**
+ * Pure: the customer's open bills and what they paid before → their colour. With a plan to pay in parts,
+ * the plan's own bills cannot turn them red while it is kept; a missed payment day does at once.
+ */
+export const standingOf = ({ bills = [], paidBefore = 0, billCount = 0, blocked = false, plan = null }, settings, today) => {
   const rows = bills.map((b) => ({ invoice_id: b.invoice_id, ...billStanding(b, today) }));
   const days = Math.max(0, ...rows.map((r) => r.unpaidDays));
   const due = money(rows.reduce((s, r) => s + r.due, 0));
   const limit = creditLimit(paidBefore, settings);
-  const level =
+  const otherDays = plan ? Math.max(0, ...rows.filter((r) => !plan.invoice_ids.includes(Number(r.invoice_id))).map((r) => r.unpaidDays)) : days;
+  let level =
     blocked || days > settings.stopDays ? "red" : days > settings.warnDays || due > limit ? "yellow" : "green";
-  const reason = blocked ? "blocked" : days > settings.warnDays ? "days" : due > limit ? "limit" : null;
+  let reason = blocked ? "blocked" : days > settings.warnDays ? "days" : due > limit ? "limit" : null;
+  if (plan && !blocked) {
+    if (plan.state === "missed") [level, reason] = ["red", "plan_missed"];
+    else if (level !== "green" && otherDays <= settings.stopDays) [level, reason] = ["yellow", "plan"];
+  }
   return {
     level,
     reason,
@@ -120,6 +132,7 @@ export const standingOf = ({ bills = [], paidBefore = 0, billCount = 0, blocked 
     limit,
     late_days: Math.max(0, ...rows.map((r) => r.lateDays)),
     is_new: billCount === 0,
+    plan: plan ? planView(plan) : null,
     bills: rows
       .filter((r) => r.owes > OWES || r.out)
       .sort((a, b) => b.unpaidDays - a.unpaidDays || b.owes - a.owes)
@@ -175,6 +188,9 @@ const group = (rows) => {
   return map;
 };
 
+const plansFor = (models, billsBy, today) =>
+  loadPlans(models, new Map([...billsBy].map(([id, bills]) => [id, bills.map((b) => ({ invoice_id: Number(b.invoice_id), owes: billStanding(b, today).owes }))])), today);
+
 /** The colours of these customers, worst first. */
 const standingsFor = async (models, customerIds, settings, now) => {
   const customers = await models.Customer.findAll({ where: { customer_id: customerIds, customer_delete_status: false } });
@@ -183,6 +199,7 @@ const standingsFor = async (models, customerIds, settings, now) => {
   const [bills, paid] = await Promise.all([openBills(models, customerIds), paidBefore(models, customerIds)]);
   const billsBy = group(bills);
   const paidBy = new Map(paid.map((r) => [Number(r.customer_id), r]));
+  const plans = await plansFor(models, billsBy, dayInShopTz(now));
   const order = { red: 2, yellow: 1, green: 0 };
   return customers
     .map((c) => ({
@@ -194,6 +211,7 @@ const standingsFor = async (models, customerIds, settings, now) => {
           paidBefore: paidBy.get(c.customer_id)?.paid,
           billCount: Number(paidBy.get(c.customer_id)?.bill_count) || 0,
           blocked: c.status === "Blacklisted",
+          plan: plans.get(c.customer_id),
         },
         settings,
         dayInShopTz(now),
@@ -255,27 +273,35 @@ export const checkNewBillRisk = async (models, { customerId, forCustomerId, appr
 export const callSteps = (settings) =>
   [...new Set([7, settings.warnDays, 21, settings.stopDays])].filter((d) => d <= settings.stopDays).sort((a, b) => a - b);
 
-/** Customers to call: money unpaid for 7 days or more, or a machine past its return day. */
+/**
+ * Customers to call: money unpaid for 7 days or more, or a machine past its return day. Someone paying in
+ * parts is called only on a payment day or after missing one (or for a machine that is late); until then
+ * they are in `paying`.
+ */
 export const getCallToday = async (models, { now = new Date() } = {}) => {
   const settings = await getRiskSettings(models);
   const steps = callSteps(settings);
   const billsBy = group(await openBills(models, null));
   const ids = [...billsBy.keys()];
-  if (!ids.length) return { steps, customers: [] };
+  if (!ids.length) return { steps, customers: [], paying: [] };
   const [customers, paid] = await Promise.all([
     models.Customer.findAll({ where: { customer_id: ids } }),
     paidBefore(models, ids),
   ]);
   const paidBy = new Map(paid.map((r) => [Number(r.customer_id), r]));
   const today = dayInShopTz(now);
-  const rows = customers
+  const plans = await plansFor(models, billsBy, today);
+  const turn = (r) => ({ missed: 2, today: 1 })[r.plan?.state] ?? 0;
+  const all = customers
     .map((c) => {
       const s = standingOf(
-        { bills: billsBy.get(c.customer_id), paidBefore: paidBy.get(c.customer_id)?.paid, billCount: 1, blocked: c.status === "Blacklisted" },
+        { bills: billsBy.get(c.customer_id), paidBefore: paidBy.get(c.customer_id)?.paid, billCount: 1, blocked: c.status === "Blacklisted", plan: plans.get(c.customer_id) },
         settings,
         today,
       );
-      const days = Math.max(s.days, s.late_days);
+      // While a plan is kept, its bills do not count towards the days.
+      const resting = s.plan && s.plan.state !== "missed" ? plans.get(c.customer_id).invoice_ids : [];
+      const days = Math.max(0, ...s.bills.filter((b) => !resting.includes(Number(b.invoice_id))).map((b) => Math.max(b.unpaid_days, b.late_days)));
       return {
         customer_id: c.customer_id,
         name: nameOf(c),
@@ -287,10 +313,58 @@ export const getCallToday = async (models, { now = new Date() } = {}) => {
         owes: s.owes,
         due: s.due,
         bills: s.bills,
+        plan: s.plan,
       };
-    })
-    .filter((r) => r.step > 0 || r.bills.some((b) => b.late_days > 0))
-    .sort((a, b) => b.step - a.step || b.owes - a.owes || b.days - a.days);
-  const calls = await loadCustomerCallSummaries(models, rows.map((r) => r.customer_id), { now });
-  return { steps, customers: rows.map((r) => ({ ...r, last_call: calls.get(r.customer_id) || null })) };
+    });
+  const mustCall = (r) => r.step > 0 || turn(r) > 0 || r.bills.some((b) => b.late_days > 0);
+  const rows = all
+    .filter(mustCall)
+    .sort((a, b) => turn(b) - turn(a) || b.step - a.step || b.owes - a.owes || b.days - a.days);
+  const paying = all.filter((r) => r.plan && !mustCall(r)).sort((a, b) => a.plan.on.localeCompare(b.plan.on));
+  const calls = await loadCustomerCallSummaries(models, [...rows, ...paying].map((r) => r.customer_id), { now });
+  const withCall = (r) => ({ ...r, last_call: calls.get(r.customer_id) || null });
+  return { steps, customers: rows.map(withCall), paying: paying.map(withCall) };
+};
+
+// ── Paying in parts ──────────────────────────────────────────────────────────
+const currentPlan = async (models, customerId, now) => (await plansFor(models, group(await openBills(models, [customerId])), dayInShopTz(now))).get(customerId) ?? null;
+
+/** Ends the running plan. One that was being missed is remembered as missed. */
+const endPlan = async (models, customerId, status, now, transaction) => {
+  const plan = await currentPlan(models, customerId, now);
+  const [ended] = await models.PaymentPlan.update(
+    { status: plan?.state === "missed" ? "missed" : status, ended_at: now },
+    { where: { customer_id: customerId, status: "active" }, transaction },
+  );
+  return ended;
+};
+
+/** Agrees a plan for everything the customer owes now; it takes the place of an older one. */
+export const savePaymentPlan = async (models, { customerId, amount, every, firstOn, userId = null, now = new Date() }) => {
+  const id = Number(customerId);
+  const today = dayInShopTz(now);
+  const each = money(amount);
+  if (!(each >= 1)) throw new AppError("Enter how much they pay each time.", 400);
+  if (!PLAN_STEPS.includes(every)) throw new AppError("Choose every week, two weeks or month.", 400);
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(String(firstOn)) ? wholeDaysBetween(today, firstOn) : NaN;
+  if (!(day >= 0 && day <= 62)) throw new AppError("The first payment day must be today or in the next two months.", 400);
+  const customer = await models.Customer.findOne({ where: { customer_id: id, customer_delete_status: false } });
+  if (!customer) throw new AppError("Customer not found.", 404);
+
+  const owing = (await openBills(models, [id])).map((b) => ({ id: Number(b.invoice_id), owes: billStanding(b, today).owes })).filter((b) => b.owes > OWES);
+  const owes = money(owing.reduce((s, b) => s + b.owes, 0));
+  if (!owing.length) throw new AppError("This customer does not owe anything.", 409, "owes_nothing");
+  if (each > owes) throw new AppError(`That is more than they owe (Rs. ${owes.toLocaleString("en-LK")}).`, 400, "over_owed");
+
+  await models.sequelize.transaction(async (t) => {
+    await models.Customer.findByPk(id, { transaction: t, lock: t.LOCK.UPDATE });
+    await endPlan(models, id, "replaced", now, t);
+    await models.PaymentPlan.create({ customer_id: id, invoice_ids: owing.map((b) => b.id), amount: each, every, first_on: firstOn, created_by_user_id: userId }, { transaction: t });
+  });
+  const plan = await currentPlan(models, id, now);
+  return plan && planView(plan);
+};
+
+export const stopPaymentPlan = async (models, { customerId, now = new Date() }) => {
+  if (!(await endPlan(models, Number(customerId), "stopped", now))) throw new AppError("There is no plan to stop.", 404);
 };

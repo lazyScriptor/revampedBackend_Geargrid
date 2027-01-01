@@ -27,6 +27,7 @@ import WhatsappMessageLogFactory from "./WhatsappMessageLog.js";
 import WhatsappTemplateFactory from "./WhatsappTemplate.js";
 import PhotoRequestFactory from "./PhotoRequest.js";
 import CustomerPhotoFactory from "./CustomerPhoto.js";
+import PaymentPlanFactory from "./PaymentPlan.js";
 import CashLockerCountFactory from "./CashLockerCount.js";
 import LockerTileFactory from "./LockerTile.js";
 import LockerCashMoveFactory from "./LockerCashMove.js";
@@ -111,6 +112,7 @@ const buildTenantModels = (tenantConnection) => {
   const WhatsappTemplate = WhatsappTemplateFactory(tenantConnection);
   const PhotoRequest = PhotoRequestFactory(tenantConnection);
   const CustomerPhoto = CustomerPhotoFactory(tenantConnection);
+  const PaymentPlan = PaymentPlanFactory(tenantConnection);
   const CashLockerCount = CashLockerCountFactory(tenantConnection);
   const LockerTile = LockerTileFactory(tenantConnection);
   const LockerCashMove = LockerCashMoveFactory(tenantConnection);
@@ -486,6 +488,7 @@ const buildTenantModels = (tenantConnection) => {
     WhatsappTemplate,
     PhotoRequest,
     CustomerPhoto,
+    PaymentPlan,
     CashLockerCount,
     LockerTile,
     LockerCashMove,
