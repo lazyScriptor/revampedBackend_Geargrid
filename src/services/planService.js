@@ -104,8 +104,14 @@ export const assertWithinLimit = async (models, dbName, limitKey, adding) => {
   if (limit === null || limit === undefined) return;
   const usage = (await countUsage(models))[limitKey];
   if (usage + adding > limit) {
-    throw new AppError(`Your ${plan.tier} plan includes up to ${limit} ${LIMIT_WORDS[limitKey][limit === 1 ? 0 : 1]}, and this shop has ${usage}. Contact GearGrid to upgrade.`, 403);
+    throw new AppError(`Your ${plan.tier} plan includes up to ${limit} ${LIMIT_WORDS[limitKey][limit === 1 ? 0 : 1]}, and this shop has ${usage}. Contact GearGrid to upgrade.`, 403, "plan_full");
   }
+};
+
+/** How many more the plan allows; null = no limit. */
+export const roomLeft = async (models, dbName, limitKey) => {
+  const limit = (await getTenantPlan(dbName))?.limits?.[limitKey];
+  return limit === null || limit === undefined ? null : Math.max(0, limit - (await countUsage(models))[limitKey]);
 };
 
 /**

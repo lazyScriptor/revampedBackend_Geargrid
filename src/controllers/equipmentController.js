@@ -1,4 +1,6 @@
 import * as equipmentService from "../services/equipmentService.js";
+import { addMachines } from "../services/equipmentAddService.js";
+import { roomLeft } from "../services/planService.js";
 import * as equipmentNumbers from "../services/equipmentNumberService.js";
 import { getCachedTenantConnection } from "../config/database.js";
 import { initTenantModels } from "../models/index.js";
@@ -11,18 +13,17 @@ const getModels = (req) => {
 };
 
 export const createEquipment = catchAsync(async (req, res, next) => {
-  const newEquipment = await equipmentService.createEquipment(
-    getModels(req),
-    req.body,
-  );
-  res
-    .status(201)
-    .json({ status: "success", data: { equipment: newEquipment } });
+  const machines = await addMachines(getModels(req), req.body);
+  res.status(201).json({ status: "success", data: { equipment: machines[0], machines } });
 });
 
 export const getNextEquipment = catchAsync(async (req, res) => {
-  const data = await equipmentNumbers.getNextEquipment(getModels(req), { likeId: req.query.like_id });
-  res.status(200).json({ status: "success", data });
+  const models = getModels(req);
+  const [data, room] = await Promise.all([
+    equipmentNumbers.getNextEquipment(models, { likeId: req.query.like_id }),
+    roomLeft(models, req.user.tenantDbName, "max_equipment"),
+  ]);
+  res.status(200).json({ status: "success", data: { ...data, room } });
 });
 
 export const bulkSaveEquipment = catchAsync(async (req, res) => {

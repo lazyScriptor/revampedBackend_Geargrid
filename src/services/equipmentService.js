@@ -2,24 +2,24 @@ import { Op } from "sequelize";
 import AppError from "../utils/AppError.js";
 import { translateNamesToSinhala } from "./equipmentTranslateService.js";
 
-export const createEquipment = async (models, data) => {
-  // 1. Force strict defaults for fresh equipment
-  const totalOwned = parseInt(data.total_owned_qty) || 1;
-
-  const safeData = {
-    ...data,
-    total_owned_qty: totalOwned,
-    rented_qty: 0, // Always 0 on creation
-    defective_qty: 0, // Always 0 on creation
-    available_qty: totalOwned, // Available strictly equals Total
-  };
-
-  return await models.Equipment.create(safeData);
-};
-
 export const updateEquipment = async (models, id, data) => {
   const equipment = await models.Equipment.findByPk(id);
   if (!equipment) throw new AppError("Equipment not found.", 404);
+
+  const serial = data.serial_number === undefined ? null : String(data.serial_number ?? "").trim();
+  if (serial !== null) {
+    if (!serial) throw new AppError("Enter a number.", 400, "number_required");
+    const owner = await models.Equipment.findOne({ where: { serial_number: serial, equipment_id: { [Op.ne]: id } }, attributes: ["equipment_name", "is_archived"] });
+    if (owner) {
+      throw Object.assign(new AppError(`The number ${serial} is already used by "${owner.equipment_name}".`, 409, "number_taken"), {
+        data: { name: owner.equipment_name, removed: Boolean(owner.is_archived) },
+      });
+    }
+    data.serial_number = serial;
+  }
+  // One numbered machine is exactly one: fifty scaffoldings can't quietly become one.
+  const total = data.total_owned_qty === undefined ? Number(equipment.total_owned_qty) : Number.parseInt(data.total_owned_qty, 10);
+  if (data.is_bulk_item === false && total > 1) throw new AppError(`There are ${total} of these, so they stay counted together.`, 400, "many_together");
 
   // 1. Strip out fields that should NEVER be edited from this form
   // (These are strictly managed by the POS Invoice system and Maintenance Defect Logs)
@@ -32,10 +32,10 @@ export const updateEquipment = async (models, id, data) => {
     const newTotal = parseInt(data.total_owned_qty);
 
     // Safety check: You can't say you own 5 drills if 6 are currently rented out!
-    if (newTotal < equipment.rented_qty + equipment.defective_qty) {
-      throw new AppError(
-        `Cannot lower total to ${newTotal}. There are already ${equipment.rented_qty} rented and ${equipment.defective_qty} defective.`,
-        400,
+    if (!(newTotal >= Math.max(1, equipment.rented_qty + equipment.defective_qty))) {
+      throw Object.assign(
+        new AppError(`Cannot lower total to ${newTotal}. There are already ${equipment.rented_qty} rented and ${equipment.defective_qty} defective.`, 400, "qty_below_out"),
+        { data: { out: equipment.rented_qty, broken: equipment.defective_qty } },
       );
     }
 

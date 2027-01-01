@@ -14,6 +14,7 @@ import {
   saveEquipmentSheet,
   importEquipmentSave,
 } from "../controllers/equipmentController.js";
+import { copiesOf } from "../services/equipmentAddService.js";
 import { protect, requirePermission } from "../middlewares/authMiddleware.js";
 import { enforceLimit, requireFeature } from "../middlewares/planMiddleware.js";
 import * as photos from "../controllers/equipmentPhotoController.js";
@@ -27,7 +28,7 @@ router.use(protect);
 // POST /api/equipment
 router.route("/")
   .get(requirePermission("equipment:view"), getEquipment)
-  .post(requirePermission("equipment:create"), enforceLimit("max_equipment"), createEquipment);
+  .post(requirePermission("equipment:create"), enforceLimit("max_equipment", (req) => copiesOf(req.body)), createEquipment);
 
 // Aggregated live stats for equipment dashboard
 router.get("/stats", requirePermission("equipment:view"), getEquipmentStats);
