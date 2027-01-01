@@ -167,7 +167,11 @@ const cardsInPlan = async (models) => {
   return WIDGET_CATALOG.filter((w) => features?.[`dashboard.${w.widget_key}`] !== false);
 };
 
-const hasShownCard = (layout, cards) => Array.isArray(layout) && layout.some((l) => cards.some((c) => c.widget_key === l.i));
+/** A saved dashboard is worth keeping while at least half of its cards are still in the plan. */
+const stillUseful = (layout, cards) => {
+  if (!Array.isArray(layout) || !layout.length) return false;
+  return layout.filter((l) => cards.some((c) => c.widget_key === l.i)).length * 2 >= layout.length;
+};
 
 /** The first dashboard. With cards switched off, the ones left sit two to a row with no holes. */
 export const startLayout = (cards) => {
@@ -198,7 +202,7 @@ export const getConfig = async (models, userId, tenantTz) => {
   const widgetCatalog = await cardsInPlan(models);
   const pref = await models.UserDashboardPreference.findOne({ where: { user_id: userId } });
 
-  if (hasShownCard(pref?.custom_layout_json, widgetCatalog)) {
+  if (stillUseful(pref?.custom_layout_json, widgetCatalog)) {
     return {
       layout: pref.custom_layout_json,
       savedFilters: pref.saved_filters_json || defaults,
@@ -221,7 +225,7 @@ export const getConfigForRole = async (models, userId, roleId, tenantTz) => {
   const widgetCatalog = await cardsInPlan(models);
   const pref = await models.UserDashboardPreference.findOne({ where: { user_id: userId } });
 
-  if (hasShownCard(pref?.custom_layout_json, widgetCatalog)) {
+  if (stillUseful(pref?.custom_layout_json, widgetCatalog)) {
     return {
       layout: pref.custom_layout_json,
       savedFilters: pref.saved_filters_json || defaults,
@@ -234,7 +238,7 @@ export const getConfigForRole = async (models, userId, roleId, tenantTz) => {
     const template = await models.DashboardTemplate.findOne({
       where: { role_id: roleId, is_active: true },
     });
-    if (hasShownCard(template?.layout_json, widgetCatalog)) {
+    if (stillUseful(template?.layout_json, widgetCatalog)) {
       return {
         layout: template.layout_json,
         savedFilters: defaults,

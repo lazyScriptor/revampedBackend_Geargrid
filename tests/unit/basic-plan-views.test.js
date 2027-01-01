@@ -52,9 +52,11 @@ describe("dashboard cards", () => {
     expect(config.layout).toBe(DEFAULT_LAYOUT);
   });
 
-  it("starts afresh when none of a person's saved cards are left", async () => {
+  it("starts afresh when most of a person's saved cards are gone", async () => {
     pref = { custom_layout_json: [{ i: "idle_machines", x: 0, y: 0, w: 6, h: 4 }] };
     expect((await getConfig(models, 1, "Asia/Colombo")).source).toBe("default");
+    pref = { custom_layout_json: DEFAULT_LAYOUT };
+    expect((await getConfig(models, 1, "Asia/Colombo")).layout).toHaveLength(4);
     pref = { custom_layout_json: [{ i: "idle_machines" }, { i: "returns_today" }] };
     expect((await getConfig(models, 1, "Asia/Colombo")).source).toBe("user");
   });
