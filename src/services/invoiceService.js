@@ -1,6 +1,7 @@
 import { Op } from "sequelize";
 import { findCustomerIdsBySearch, isWholeNumber } from "../utils/customerSearch.js";
 import { cleanHardwareItems } from "./hardwareItemsService.js";
+import { isMoneyLocked } from "./billLock.js";
 import AppError from "../utils/AppError.js";
 import { getCollectionsSettings } from "./collectionsSettingsService.js";
 import { getRentalDaySettings } from "./rentalDaySettingsService.js";
@@ -941,6 +942,8 @@ export const getInvoiceById = async (models, invoiceId) => {
   if (models.InvoicePrintLog?.count && typeof invoice.setDataValue === "function") {
     const printCount = await models.InvoicePrintLog.count({ where: { invoice_id: invoiceId } }).catch(() => 0);
     invoice.setDataValue("print_count", printCount);
+    invoice.setDataValue("money_locked", await isMoneyLocked(models, invoiceId).catch(() => false));
+    invoice.setDataValue("fee_lines", await listFeeLines(models, invoiceId).catch(() => []));
   }
   if (invoice.Customer) {
     const decorated = decorateCustomerWithTier(invoice.Customer, tierSettings);
@@ -1905,10 +1908,39 @@ export const toggleVaultStatus = async (models, invoiceId, userId) => {
   });
 };
 // --- 7. DYNAMIC FEE ADJUSTMENT ---
+/** What was added to or taken off a locked bill, oldest first. The customer's bill shows only the totals. */
+export const listFeeLines = async (models, invoiceId) => {
+  if (!models.InvoiceTrace?.findAll) return [];
+  const rows = await models.InvoiceTrace.findAll({
+    where: { invoice_id: Number(invoiceId), event_action: "FEE_LINE_ADDED" },
+    include: models.User ? [{ model: models.User, attributes: ["user_id", "first_name", "last_name", "username"], required: false }] : [],
+    order: [["trace_id", "ASC"]],
+  });
+  return (rows || []).map((r) => {
+    const line = parseJsonField(r.state_payload, {});
+    const who = r.User;
+    return {
+      id: r.trace_id, kind: line.kind, change: Number(line.change) || 0, before: Number(line.before) || 0, after: Number(line.after) || 0,
+      reason: line.reason || null, at: r.occurred_at, by: who ? `${who.first_name || ""} ${who.last_name || ""}`.trim() || who.username : null,
+    };
+  });
+};
+
+const FEE_FIELDS = { discount: "discount_amount", transport: "transport_fee" };
+/** One line to add (+) or take off (−): { kind, change, reason }. */
+const readFeeLine = (line) => {
+  const change = Math.round(Number(line?.change) * 100) / 100;
+  if (!Object.hasOwn(FEE_FIELDS, line?.kind) || !Number.isFinite(change) || change === 0) throw new AppError("Choose discount or transport, and enter an amount.", 400);
+  return { kind: line.kind, change };
+};
+
 export const updateInvoiceFees = async (models, invoiceId, payload, userId) => {
+  const payloadReason = payload.line?.reason;
   return await models.sequelize.transaction(async (t) => {
     const invoice = await models.Invoice.findByPk(invoiceId, {
       transaction: t,
+      // Two lines added at the same moment must each start from the other's result.
+      ...(payload.line && t?.LOCK ? { lock: t.LOCK.UPDATE } : {}),
     });
     if (!invoice) throw new AppError("Invoice not found", 404);
     // the discount is usually agreed mid-rental or at handover, so fees stay editable until completion
@@ -1916,6 +1948,20 @@ export const updateInvoiceFees = async (models, invoiceId, payload, userId) => {
 
     const oldTransport = Number(invoice.transport_fee) || 0;
     const oldDiscount = Number(invoice.discount_amount) || 0;
+
+    const line = payload.line ? readFeeLine(payload.line) : null;
+    if (line) {
+      const before = line.kind === "discount" ? oldDiscount : oldTransport;
+      const after = Math.round((before + line.change) * 100) / 100;
+      if (after < 0) throw new AppError(`Only Rs ${formatLkr(before)} is there to take off.`, 400);
+      payload = { [FEE_FIELDS[line.kind]]: after };
+      Object.assign(line, { before, after, reason: await validateReason(models, "discount", payloadReason, { transaction: t }) });
+    } else {
+      const changes = (key, old) => payload[key] !== undefined && (Number(payload[key]) || 0) !== old;
+      if ((changes("transport_fee", oldTransport) || changes("discount_amount", oldDiscount)) && (await isMoneyLocked(models, invoiceId, { transaction: t }))) {
+        throw new AppError("Money was taken on this bill, or it is printed, so its amounts can't be changed. Add a line or take some off instead.", 409, "bill_money_locked");
+      }
+    }
     const newTransport =
       payload.transport_fee !== undefined
         ? Number(payload.transport_fee) || 0
@@ -1932,7 +1978,8 @@ export const updateInvoiceFees = async (models, invoiceId, payload, userId) => {
 
     let validatedDiscountReason = null;
     const discountChanged = payload.discount_amount !== undefined && newDiscount !== oldDiscount;
-    if (discountChanged && newDiscount > 0) {
+    if (line?.kind === "discount") validatedDiscountReason = line.reason;
+    else if (discountChanged && newDiscount > 0) {
       validatedDiscountReason = await validateReason(models, "discount", payload.discount_reason, { transaction: t });
     }
 
@@ -1988,9 +2035,12 @@ export const updateInvoiceFees = async (models, invoiceId, payload, userId) => {
         invoice_id: invoiceId,
         actor_user_id: userId,
         event_category: "FINANCE",
-        event_action: "FEES_UPDATED",
-        comments: `Fees adjusted. Transport: Rs.${newTransport}, Discount: Rs.${newDiscount}.`,
+        event_action: line ? "FEE_LINE_ADDED" : "FEES_UPDATED",
+        comments: line
+          ? `${line.kind === "discount" ? "Discount" : "Transport"}: Rs.${Math.abs(line.change)} ${line.change > 0 ? "added" : "taken off"} (${line.reason.label_en}). Now Rs.${line.after}.`
+          : `Fees adjusted. Transport: Rs.${newTransport}, Discount: Rs.${newDiscount}.`,
         state_payload: {
+          ...(line ?? {}),
           transport_fee: newTransport,
           discount_amount: newDiscount,
           ...(validatedDiscountReason ? { discount_reason: validatedDiscountReason } : {}),
@@ -2002,11 +2052,26 @@ export const updateInvoiceFees = async (models, invoiceId, payload, userId) => {
     await touchCustomerBrief(models, invoice.customer_id, { transaction: t });
     scheduleCustomerTierEvaluation(models, invoice.customer_id, { transaction: t });
 
-    if (discountChanged && newDiscount > 0 && validatedDiscountReason) {
-      const printCount = models.InvoicePrintLog?.count
-        ? await models.InvoicePrintLog.count({ where: { invoice_id: invoiceId }, transaction: t })
-        : 0;
-      const raisedAfterPrinting = printCount > 0 && newDiscount > oldDiscount;
+    if (line) {
+      // Every line reaches the owner, the ones that put money back on the bill too.
+      await maybeRecordActivity(
+        models,
+        {
+          type: "discount",
+          invoice_id: invoiceId,
+          customer_id: invoice.customer_id,
+          actor_user_id: userId,
+          amount: Math.abs(line.change),
+          data: {
+            fee_line: line.kind, change: line.change, old_amount: line.before, new_amount: line.after,
+            reason_key: line.reason.key, reason_note: line.reason.note, reason_label_en: line.reason.label_en, reason_label_si: line.reason.label_si,
+          },
+          // Lowers what the customer owes after the bill was fixed: the one to look at.
+          ...((line.kind === "discount") === (line.change > 0) ? { risk: "high" } : {}),
+        },
+        { transaction: t },
+      );
+    } else if (discountChanged && newDiscount > 0 && validatedDiscountReason) {
       const baseTotal = Number(invoice.sub_total || 0) + newTransport;
       const discountPct = baseTotal > 0 ? Math.round((newDiscount / baseTotal) * 10000) / 100 : 0;
 
@@ -2022,7 +2087,6 @@ export const updateInvoiceFees = async (models, invoiceId, payload, userId) => {
             old_amount: oldDiscount,
             new_amount: newDiscount,
             discount_pct: discountPct,
-            raised_after_printing: raisedAfterPrinting,
             reason_key: validatedDiscountReason.key,
             reason_note: validatedDiscountReason.note,
             reason_label_en: validatedDiscountReason.label_en,

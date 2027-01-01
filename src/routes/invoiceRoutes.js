@@ -5,7 +5,7 @@ import * as printLogController from "../controllers/invoicePrintLogController.js
 import * as invoiceService from "../services/invoiceService.js";
 import { protect, requirePermission } from "../middlewares/authMiddleware.js";
 import { idempotency } from "../middlewares/idempotency.js";
-import { refuseDamagedWithoutMaintenance, refuseOffBillParts, refuseOncePrinted, requireFeature } from "../middlewares/planMiddleware.js";
+import { refuseDamagedWithoutMaintenance, refuseOffBillParts, refuseOnceLocked, requireFeature } from "../middlewares/planMiddleware.js";
 import { registerContract } from "../utils/contractAdapter.js";
 import { getCachedTenantConnection } from "../config/database.js";
 import { initTenantModels } from "../models/index.js";
@@ -43,7 +43,7 @@ router.delete("/reviews/:reviewId", requirePermission("invoice:edit"), reviewCon
 
 // Deleted-invoices report + delete/restore (MUST be before /:id)
 router.get("/deleted", requireFeature("reports.invoices"), requirePermission("invoice:restore", "invoice:delete:any"), invoiceController.getDeletedInvoices);
-router.delete("/:id", requireFeature("invoices.delete"), requirePermission("invoice:delete", "invoice:delete:any"), refuseOncePrinted, invoiceController.deleteInvoice);
+router.delete("/:id", requireFeature("invoices.delete"), requirePermission("invoice:delete", "invoice:delete:any"), refuseOnceLocked, invoiceController.deleteInvoice);
 router.post("/:id/restore", requirePermission("invoice:restore"), invoiceController.restoreInvoice);
 
 router.get("/:id", requirePermission("invoice:view"), invoiceController.getInvoiceById); // <-- NEW
@@ -54,7 +54,7 @@ router.get("/:id/print-logs", requireFeature("invoices.print_history"), requireP
 router.post("/:id/return-preview", requirePermission("invoice:action:process_return"), invoiceController.previewReturnInvoice);
 router.post("/:id/return", requirePermission("invoice:action:process_return"), refuseDamagedWithoutMaintenance, invoiceController.processReturnInvoice);
 router.post("/:id/payments", requirePermission("invoice:action:add_payment"), invoiceController.addPayment); // <-- NEW
-router.post("/:id/payments/:paymentId/void", requireFeature("invoices.undo_payment"), requirePermission("invoice:edit"), refuseOncePrinted, invoiceController.cancelPayment);
+router.post("/:id/payments/:paymentId/void", requireFeature("invoices.undo_payment"), requirePermission("invoice:edit"), refuseOnceLocked, invoiceController.cancelPayment);
 router.post("/:id/payments/:paymentId/restore", requireFeature("invoices.undo_payment"), requirePermission("invoice:edit"), invoiceController.restorePayment);
 router.post("/:id/complete", requirePermission("invoice:action:process_return"), invoiceController.completeInvoice);
 router.post("/:id/sale-returns", requirePermission("retail:return"), idempotency(), invoiceController.returnSaleItems);
@@ -64,17 +64,20 @@ router.post("/:id/reopen", requireFeature("invoices.reopen"), requirePermission(
 // and are vendored into revampedBackend_Geargrid/vendor/@geargrid/contracts/.
 registerContract(router, VaultToggleContract, {
   basePath: "/invoices",
-  middlewares: [requirePermission("invoice:edit")],
+  middlewares: [requirePermission("invoice:edit", "invoice:action:process_return")],
   handler: async ({ params, req }) => {
     const userId = req.user?.id || 1;
     return invoiceService.toggleVaultStatus(resolveTenantModels(req), params.id, userId);
   },
 });
-router.patch("/:id/fees", requirePermission("invoice:edit"), invoiceController.updateFees);
+// Adding a line (or taking some off) is its own right, so a cashier can do it without editing bills.
+const canChangeFees = (req, res, next) =>
+  requirePermission("invoice:edit", ...(req.body?.line ? [req.body.line.kind === "transport" ? "invoice:field:edit_transport_fee" : "invoice:field:edit_discount"] : []))(req, res, next);
+router.patch("/:id/fees", canChangeFees, invoiceController.updateFees);
 
 // 4. Reviews — invoice-scoped list/create
 router.get("/:id/reviews", requirePermission("invoice:view"), reviewController.listForInvoice);
-router.post("/:id/reviews", requireFeature("invoices.reviews"), requirePermission("invoice:edit"), reviewController.createReview);
+router.post("/:id/reviews", requireFeature("invoices.reviews"), requirePermission("invoice:edit", "invoice:action:process_return"), reviewController.createReview);
 
 // 5. Signatures — create capture session + list captured signatures.
 //    Public endpoints for the mobile sign page live under /api/signatures/*

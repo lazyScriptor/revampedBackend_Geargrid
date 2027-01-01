@@ -2,6 +2,7 @@
 // checks, but a plan applies to everyone in the shop, admins included.
 import { getCachedTenantConnection } from "../config/database.js";
 import { initTenantModels } from "../models/index.js";
+import { isMoneyLocked } from "../services/billLock.js";
 import { assertWithinLimit, getTenantPlan } from "../services/planService.js";
 import AppError from "../utils/AppError.js";
 
@@ -15,16 +16,18 @@ export const requireFeature = (...keys) => async (req, res, next) => {
 };
 
 /**
- * On plans with the print lock, a bill the customer holds on paper stays as it is. GearGrid support,
+ * On plans with the lock, a bill stays as it is once money was taken on it or the customer holds it on paper. GearGrid support,
  * inside the shop through "Open shop", can still put a real mistake right.
  */
-export const refuseOncePrinted = async (req, res, next) => {
-  const plan = await getTenantPlan(req.user?.tenantDbName);
-  if (plan?.features["invoices.print_lock"] !== true || req.user.isImpersonation) return next();
+const locksBills = async (req) => !req.user.isImpersonation && (await getTenantPlan(req.user?.tenantDbName))?.features["invoices.print_lock"] === true;
+/** Undoing a settlement takes money back off several bills at once. */
+export const refuseSettlementUndo = async (req, res, next) =>
+  next((await locksBills(req)) ? new AppError("Money that was taken can't be cancelled. Contact GearGrid if it is a mistake.", 403) : undefined);
+export const refuseOnceLocked = async (req, res, next) => {
+  if (!(await locksBills(req))) return next();
   try {
-    const { InvoicePrintLog } = initTenantModels(getCachedTenantConnection(req.user.tenantDbName));
-    const printed = await InvoicePrintLog.count({ where: { invoice_id: Number(req.params.id) } });
-    next(printed ? new AppError("This bill is already printed, so it can't be deleted and its payments can't be cancelled. Contact GearGrid if it is a mistake.", 403) : undefined);
+    const locked = await isMoneyLocked(initTenantModels(getCachedTenantConnection(req.user.tenantDbName)), req.params.id);
+    next(locked ? new AppError("Money was taken on this bill, or it is printed, so it can't be deleted and its payments can't be cancelled. Contact GearGrid if it is a mistake.", 403) : undefined);
   } catch (err) {
     next(err);
   }

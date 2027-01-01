@@ -125,3 +125,57 @@ describe("returning the last machine", () => {
     expect(statusUpdates).toEqual(["PendingPayment"]); // "returned · awaiting close", never "Completed"
   });
 });
+
+describe("once money is taken or the bill is printed, amounts are only added to or taken off", () => {
+  const why = { key: "regular_customer" };
+  const locked = (over = {}, { paid = 1, prints = 0 } = {}) => {
+    const m = makeModels({ invoice: base({ sub_total: 10000, rental_total: 10000, ...over }) });
+    m.Payment.count = async ({ where }) => (where.is_voided === false ? paid : 0);
+    m.InvoicePrintLog = { count: async () => prints };
+    return m;
+  };
+
+  it.each([[{ paid: 1 }], [{ paid: 0, prints: 1 }]])("refuses typing over an amount: %o", async (how) => {
+    const m = locked({ discount_amount: 500 }, how);
+    await expect(updateInvoiceFees(m, 9, { discount_amount: 900, discount_reason: why }, 3)).rejects.toMatchObject({ statusCode: 409 });
+    await expect(updateInvoiceFees(m, 9, { transport_fee: 900 }, 3)).rejects.toMatchObject({ statusCode: 409 });
+    expect(m._inv).toMatchObject({ discount_amount: 500, total_amount: 10000 });
+  });
+  it("leaves a bill free while nothing is paid or printed", async () => {
+    const m = locked({}, { paid: 0 });
+    await updateInvoiceFees(m, 9, { transport_fee: 300 }, 3);
+    expect(m._inv.total_amount).toBe(10300);
+  });
+  it("adds and takes off lines: one total on the bill, every step kept", async () => {
+    const m = locked({ discount_amount: 500, total_amount: 9500 });
+    await updateInvoiceFees(m, 9, { line: { kind: "discount", change: 200, reason: why } }, 3);
+    expect(m._inv).toMatchObject({ discount_amount: 700, total_amount: 9300 });
+    await updateInvoiceFees(m, 9, { line: { kind: "discount", change: -300, reason: why } }, 3);
+    await updateInvoiceFees(m, 9, { line: { kind: "transport", change: 250, reason: { key: "other", note: "far site" } } }, 3);
+    expect(m._inv).toMatchObject({ discount_amount: 400, transport_fee: 250, total_amount: 9850 });
+    expect(m._traces.map((x) => [x.event_action, x.state_payload.kind, x.state_payload.before, x.state_payload.change, x.state_payload.after])).toEqual([
+      ["FEE_LINE_ADDED", "discount", 500, 200, 700], ["FEE_LINE_ADDED", "discount", 700, -300, 400], ["FEE_LINE_ADDED", "transport", 0, 250, 250],
+    ]);
+  });
+  it.each([
+    ["no reason", { kind: "discount", change: 100 }],
+    ["nothing to add", { kind: "discount", change: 0, reason: why }],
+    ["not a number", { kind: "discount", change: "x", reason: why }],
+    ["something else", { kind: "constructor", change: 5, reason: why }],
+    ["more off than there is", { kind: "discount", change: -600, reason: why }],
+    ["a discount above the bill", { kind: "discount", change: 20000, reason: why }],
+  ])("refuses a line: %s", async (_n, line) => {
+    const m = locked({ discount_amount: 500 });
+    await expect(updateInvoiceFees(m, 9, { line }, 3)).rejects.toMatchObject({ statusCode: 400 });
+    expect(m._inv.discount_amount).toBe(500);
+  });
+  it("tells the owner about each line, louder when it lowers what is owed", async () => {
+    const m = locked({ discount_amount: 500, transport_fee: 100 });
+    const sent = [];
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-01-05T05:00:00Z") }); // inside shop hours
+    m.ActivityEvent = { create: async (e) => (sent.push(e), { event_id: 1, ...e }) };
+    for (const [kind, change] of [["discount", 50], ["discount", -50], ["transport", 50], ["transport", -50]]) await updateInvoiceFees(m, 9, { line: { kind, change, reason: why } }, 3);
+    vi.useRealTimers();
+    expect(sent.map((e) => [e.type, e.data.fee_line, e.data.change, e.risk])).toEqual([["discount", "discount", 50, "high"], ["discount", "discount", -50, "normal"], ["discount", "transport", 50, "normal"], ["discount", "transport", -50, "high"]]);
+  });
+});

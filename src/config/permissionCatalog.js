@@ -60,8 +60,8 @@ export const PERMISSION_CATALOG = [
 
   // ── Payments & discounts ─────────────────────────────────────────────────────
   P("invoice:action:add_payment", "payments", "Take payments", "ගෙවීම් ලබාගන්න", "Record a payment against a bill.", "බිල්පතකට ගෙවීමක් සටහන් කරන්න.", R),
-  P("invoice:field:edit_discount", "payments", "Give bill discounts", "බිල්පත් වට්ටම් දෙන්න", "Change the discount on a bill.", "බිල්පතේ වට්ටම වෙනස් කරන්න.", R),
-  P("invoice:field:edit_transport_fee", "payments", "Change transport fee", "ප්‍රවාහන ගාස්තුව වෙනස් කරන්න", "Reserved: edit the transport fee on a bill.", "වෙන් කර ඇත: බිල්පතේ ප්‍රවාහන ගාස්තුව සංස්කරණය.", { risk: true, enforced: false }),
+  P("invoice:field:edit_discount", "payments", "Give bill discounts", "බිල්පත් වට්ටම් දෙන්න", "Add a discount to a bill, or take some off, with a reason.", "හේතුවක් සමඟ බිල්පතකට වට්ටමක් එකතු කරන්න හෝ අඩු කරන්න.", R),
+  P("invoice:field:edit_transport_fee", "payments", "Change transport fee", "ප්‍රවාහන ගාස්තුව වෙනස් කරන්න", "Add to the transport fee on a bill, or take some off, with a reason.", "හේතුවක් සමඟ බිල්පතක ප්‍රවාහන ගාස්තුවට එකතු කරන්න හෝ අඩු කරන්න.", R),
   P("invoice:action:send_reminder", "payments", "Send payment reminders", "ගෙවීම් සිහි කැඳවීම් යවන්න", "Reserved: email payment reminders. WhatsApp reminders use the Messages group.", "වෙන් කර ඇත: ගෙවීම් සිහි කැඳවීම් විද්‍යුත් තැපැල් කිරීම. WhatsApp සිහි කැඳවීම් පණිවිඩ කණ්ඩායමට අයත් වේ.", NOT_CHECKED),
 
   // ── Returns ──────────────────────────────────────────────────────────────────
@@ -191,6 +191,7 @@ export const PERMISSION_PRESETS = [
     si: "මුදල් අයකැමි",
     codes: [
       "invoice:view", "invoice:create", "invoice:action:add_payment", "invoice:action:process_return",
+      "invoice:field:edit_discount", "invoice:field:edit_transport_fee",
       "invoice:signature:view", "invoice:signature:request", "user:signature:manage_own",
       "customer:view", "customer:create", "equipment:view", "category:view",
       "retail:view", "retail:sell", "phone_contacts:view", "calls:view", "whatsapp:send", "locker:count",

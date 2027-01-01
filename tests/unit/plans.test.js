@@ -17,12 +17,13 @@ vi.mock("../../src/models/master/index.js", () => ({
   }),
 }));
 vi.mock("../../src/config/database.js", () => ({ getCachedTenantConnection: () => ({}), masterSequelize: {}, getTenantConnection: async () => ({}) }));
-const usage = vi.hoisted(() => ({ machines: 0, users: 0, locations: 0, prints: 0 }));
+const usage = vi.hoisted(() => ({ machines: 0, users: 0, locations: 0, prints: 0, paid: 0 }));
 vi.mock("../../src/models/index.js", () => ({
   initTenantModels: () => ({
     Equipment: { count: async () => usage.machines },
     User: { count: async () => usage.users },
     Warehouse: { count: async () => usage.locations },
+    Payment: { count: async ({ where }) => (where.invoice_id === 7 && where.is_voided === false ? usage.paid : 0) },
     InvoicePrintLog: { count: async ({ where }) => (where.invoice_id === 7 ? usage.prints : 0) },
   }),
 }));
@@ -30,7 +31,7 @@ vi.mock("../../src/models/index.js", () => ({
 import { DEFAULT_PLANS, FEATURE_KEYS, effectivePlan, normalizeOverrides, normalizePlans } from "../../src/config/planCatalog.js";
 import { capImportedMachines, clearPlanCache, getPlansForEditor, getTenantPlan, savePlans } from "../../src/services/planService.js";
 import { readFileSync, readdirSync } from "node:fs";
-import { enforceLimit, refuseDamagedWithoutMaintenance, refuseOffBillParts, refuseOffSettlementParts, refuseOncePrinted, requireFeature } from "../../src/middlewares/planMiddleware.js";
+import { enforceLimit, refuseDamagedWithoutMaintenance, refuseOffBillParts, refuseOffSettlementParts, refuseOnceLocked, refuseSettlementUndo, requireFeature } from "../../src/middlewares/planMiddleware.js";
 
 const run = async (mw, req) => {
   const next = vi.fn();
@@ -44,7 +45,7 @@ beforeEach(() => {
   master.tenant = { tier: "Basic", feature_flags: {} };
   master.fail = false;
   master.upsert.mockClear();
-  Object.assign(usage, { machines: 0, users: 0, locations: 0, prints: 0 });
+  Object.assign(usage, { machines: 0, users: 0, locations: 0, prints: 0, paid: 0 });
 });
 
 describe("monthly credits in a plan", () => {
@@ -242,7 +243,7 @@ describe("parts of a bill", () => {
   });
 });
 
-describe("a printed bill is locked on the Basic plan", () => {
+describe("a printed or paid bill is locked on the Basic plan", () => {
   const bill = (id = "7", user = {}) => ({ params: { id }, user: { tenantDbName: "shop", ...user } });
   const tier = (t, features = {}) => {
     clearPlanCache();
@@ -254,28 +255,37 @@ describe("a printed bill is locked on the Basic plan", () => {
     expect(["Basic", "Pro", "Enterprise"].map((t) => stored[t].features["invoices.print_lock"])).toEqual([true, false, false]);
   });
   it("leaves a bill alone until it is printed, then refuses", async () => {
-    expect(await run(refuseOncePrinted, bill())).toBeUndefined();
+    expect(await run(refuseOnceLocked, bill())).toBeUndefined();
     usage.prints = 1;
-    expect((await run(refuseOncePrinted, bill()))?.statusCode).toBe(403);
-    expect(await run(refuseOncePrinted, bill("8"))).toBeUndefined();
+    expect((await run(refuseOnceLocked, bill()))?.statusCode).toBe(403);
+    expect(await run(refuseOnceLocked, bill("8"))).toBeUndefined();
+  });
+  it("locks as soon as money is taken, printed or not", async () => {
+    usage.paid = 1;
+    expect((await run(refuseOnceLocked, bill()))?.statusCode).toBe(403);
+    expect((await run(refuseSettlementUndo, bill()))?.statusCode).toBe(403);
+    expect(await run(refuseSettlementUndo, bill("7", { isImpersonation: true }))).toBeUndefined();
+    tier("Enterprise");
+    expect(await run(refuseOnceLocked, bill())).toBeUndefined();
+    expect(await run(refuseSettlementUndo, bill())).toBeUndefined();
   });
   it("doesn't touch other plans, and can be switched per shop", async () => {
     usage.prints = 1;
     for (const t of ["Pro", "Enterprise"]) {
       tier(t);
-      expect(await run(refuseOncePrinted, bill())).toBeUndefined();
+      expect(await run(refuseOnceLocked, bill())).toBeUndefined();
     }
     tier("Enterprise", { "invoices.print_lock": true });
-    expect((await run(refuseOncePrinted, bill()))?.statusCode).toBe(403);
+    expect((await run(refuseOnceLocked, bill()))?.statusCode).toBe(403);
     tier("Basic", { "invoices.print_lock": false });
-    expect(await run(refuseOncePrinted, bill())).toBeUndefined();
+    expect(await run(refuseOnceLocked, bill())).toBeUndefined();
   });
   it("lets GearGrid support put a mistake right", async () => {
     usage.prints = 1;
-    expect(await run(refuseOncePrinted, bill("7", { isImpersonation: true }))).toBeUndefined();
+    expect(await run(refuseOnceLocked, bill("7", { isImpersonation: true }))).toBeUndefined();
   });
   it("guards deleting a bill and cancelling a payment", () => {
-    const routes = readFileSync("src/routes/invoiceRoutes.js", "utf8").split("\n").filter((l) => l.includes("refuseOncePrinted,") && l.startsWith("router."));
+    const routes = readFileSync("src/routes/invoiceRoutes.js", "utf8").split("\n").filter((l) => l.includes("refuseOnceLocked,") && l.startsWith("router."));
     expect(routes.map((l) => l.match(/invoiceController\.(\w+)/)[1])).toEqual(["deleteInvoice", "cancelPayment"]);
   });
 });

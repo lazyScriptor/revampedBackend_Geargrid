@@ -192,6 +192,14 @@ export const buildEventSentence = (type, { invoice_id, amount, data = {}, custom
         si: joinParts([`ආපසු ගෙවීම ${amtStr}`.trim(), inv, data?.method, reasonSi, staff]),
       };
     case "discount": {
+      if (data?.fee_line) {
+        const transport = data.fee_line === "transport";
+        const more = Number(data.change) > 0;
+        return {
+          en: joinParts([`${transport ? "Transport" : "Discount"} ${amtStr} ${more ? "added" : "taken off"} later`, reason, inv, staff]),
+          si: joinParts([`පසුව ${transport ? "ප්‍රවාහන ගාස්තුවට" : "වට්ටමට"} ${amtStr} ${more ? "එකතු කළා" : "අඩු කළා"}`, reasonSi, inv, staff]),
+        };
+      }
       const pct = Number(data?.discount_pct || 0);
       const pctStr = pct > 0 ? ` (${Math.round(pct)}%)` : "";
       const afterPrint = data?.raised_after_printing ? "raised after printing" : "";

@@ -586,17 +586,17 @@ describe("Slice 1: Activity Feed, Reasons, Dates & Review Tags", () => {
       updateInvoiceFees(models, 101, { discount_amount: 500 }, 2),
     ).rejects.toMatchObject({ statusCode: 400, code: "reason_required" });
 
-    // updateInvoiceFees when print log exists marks raised_after_printing
+    // updateInvoiceFees on a printed bill takes a line, and the owner is told loudly
     const printedModels = makeFakeStore({ printLogsCount: 1 });
     await updateInvoiceFees(
       printedModels,
       101,
-      { discount_amount: 500, discount_reason: { key: "other", note: "Approved by owner" } },
+      { line: { kind: "discount", change: 500, reason: { key: "other", note: "Approved by owner" } } },
       2,
     );
     const discEv = printedModels.store.events.find((e) => e.type === "discount");
     expect(discEv).toBeTruthy();
-    expect(discEv.data.raised_after_printing).toBe(true);
+    expect(discEv.data).toMatchObject({ fee_line: "discount", change: 500 });
     expect(discEv.risk).toBe("high");
   });
 

@@ -15,7 +15,7 @@ export const FEATURE_GROUPS = [
     { key: "invoices.bill_date" }, { key: "invoices.return_day" }, { key: "invoices.on_behalf" }, { key: "invoices.held_id" }, { key: "invoices.price_slip" },
     { key: "invoices.signature" }, { key: "invoices.whatsapp" }, { key: "invoices.settle" },
     { key: "invoices.undo_payment" }, { key: "invoices.reopen" }, { key: "invoices.delete" },
-    // A rule, not an extra: while it is on, a printed bill can't be deleted and its payments can't be cancelled.
+    // A rule, not an extra: while it is on, a bill that is paid on or printed can't be deleted and its payments can't be cancelled.
     { key: "invoices.print_lock" },
     { key: "invoices.reviews" }, { key: "invoices.print_history" },
   ] },
