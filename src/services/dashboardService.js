@@ -129,7 +129,8 @@ export const WIDGET_CATALOG = [
     widget_key: "open_money",
     display_name: "Money Owed",
     description: "Open invoices with unpaid balances, aged by issue date",
-    required_permission: "inventory_permission",
+    // Any one of these. Whoever may open bills already sees what each one owes.
+    required_permission: ["invoice:view", "inventory_permission"],
     default_w: 6, default_h: 4, min_w: 3, min_h: 3,
   },
   {

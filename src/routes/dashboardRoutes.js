@@ -24,7 +24,7 @@ router.get(
   (req, res, next) => requireFeature(req.query.view === "money" ? "dashboard.open_money" : "dashboard.open_returns")(req, res, next),
   (req, res, next) =>
     req.query.view === "money"
-      ? requirePermission("inventory_permission")(req, res, next)
+      ? requirePermission("invoice:view", "inventory_permission")(req, res, next)
       : next(),
   dashboardController.getOpenInvoices,
 );

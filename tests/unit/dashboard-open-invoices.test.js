@@ -285,7 +285,7 @@ describe("dashboardService.getOpenInvoices", () => {
       default_h: 4,
       min_w: 3,
       min_h: 3,
-      required_permission: "inventory_permission",
+      required_permission: ["invoice:view", "inventory_permission"],
     });
     expect(returnsDef).toMatchObject({
       widget_key: "open_returns",
