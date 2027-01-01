@@ -15,6 +15,7 @@ vi.mock("../../src/services/notificationService.js", () => ({
 }));
 
 vi.mock("../../src/services/planService.js", () => ({
+  planIncludes: async () => true,
   getTenantPlan: (...args) => mockGetTenantPlan(...args),
 }));
 

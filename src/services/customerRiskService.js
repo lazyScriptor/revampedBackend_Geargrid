@@ -3,6 +3,7 @@
 // The days counted are UNPAID days, not days out: someone who keeps a machine two months and pays
 // every week stays green. The credit limit follows what the customer has paid the shop before.
 import AppError from "../utils/AppError.js";
+import { planIncludes } from "./planService.js";
 import { parseJsonField } from "../utils/jsonFields.js";
 import { dayInShopTz, wholeDaysBetween } from "../utils/rentalDays.js";
 import {
@@ -44,7 +45,11 @@ export const normalizeRiskSettings = (raw) => {
 
 export const getRiskSettings = async (models) => {
   const config = models?.TenantConfig?.findOne ? await models.TenantConfig.findOne() : null;
-  return normalizeRiskSettings(parseJsonField(config?.custom_settings, {})?.customer_risk);
+  const settings = normalizeRiskSettings(parseJsonField(config?.custom_settings, {})?.customer_risk);
+  // Not in this shop's plan: off, whatever was saved before.
+  if (!(await planIncludes(models, "customers.risk"))) settings.mode = "off";
+  if (!(await planIncludes(models, "invoices.return_day"))) settings.askReturnDay = false;
+  return settings;
 };
 
 export const updateRiskSettings = async (models, body = {}) => {

@@ -5,7 +5,7 @@ import * as printLogController from "../controllers/invoicePrintLogController.js
 import * as invoiceService from "../services/invoiceService.js";
 import { protect, requirePermission } from "../middlewares/authMiddleware.js";
 import { idempotency } from "../middlewares/idempotency.js";
-import { refuseDamagedWithoutMaintenance, requireFeature } from "../middlewares/planMiddleware.js";
+import { refuseDamagedWithoutMaintenance, refuseOffBillParts, requireFeature } from "../middlewares/planMiddleware.js";
 import { registerContract } from "../utils/contractAdapter.js";
 import { getCachedTenantConnection } from "../config/database.js";
 import { initTenantModels } from "../models/index.js";
@@ -29,12 +29,12 @@ router.use(freshAccruals);
 
 // 1. Core Invoicing
 router.get("/", requirePermission("invoice:view"), invoiceController.getInvoices);
-router.post("/", requirePermission("invoice:create"), idempotency(), invoiceController.createInvoice);
+router.post("/", requirePermission("invoice:create"), refuseOffBillParts, idempotency(), invoiceController.createInvoice);
 
 // 2. Bill Printing Audit Logs — declared before /:id so /print-logs doesn't collide with /:id
 router.post("/print-logs", printLogController.createPrintLog);
 router.get("/print-logs", requireFeature("reports.audit"), requirePermission("invoice:print_log:view"), printLogController.getPrintLogs);
-router.get("/print-logs/:logId", requirePermission("invoice:print_log:view"), printLogController.getPrintLogDetails);
+router.get("/print-logs/:logId", requireFeature("invoices.print_history", "reports.audit"), requirePermission("invoice:print_log:view"), printLogController.getPrintLogDetails);
 
 // 3. Reviews (per-invoice ratings + comments) — declared before /:id so the
 //    "reviews/:reviewId" branch doesn't collide with the detail route.
@@ -43,22 +43,22 @@ router.delete("/reviews/:reviewId", requirePermission("invoice:edit"), reviewCon
 
 // Deleted-invoices report + delete/restore (MUST be before /:id)
 router.get("/deleted", requireFeature("reports.invoices"), requirePermission("invoice:restore", "invoice:delete:any"), invoiceController.getDeletedInvoices);
-router.delete("/:id", requirePermission("invoice:delete", "invoice:delete:any"), invoiceController.deleteInvoice);
+router.delete("/:id", requireFeature("invoices.delete"), requirePermission("invoice:delete", "invoice:delete:any"), invoiceController.deleteInvoice);
 router.post("/:id/restore", requirePermission("invoice:restore"), invoiceController.restoreInvoice);
 
 router.get("/:id", requirePermission("invoice:view"), invoiceController.getInvoiceById); // <-- NEW
 router.get("/:id/sale-returns", requirePermission("invoice:view"), invoiceController.getSaleReturns);
-router.get("/:id/print-logs", requirePermission("invoice:print_log:view"), printLogController.getInvoicePrintLogs);
+router.get("/:id/print-logs", requireFeature("invoices.print_history"), requirePermission("invoice:print_log:view"), printLogController.getInvoicePrintLogs);
 
 // 2. OMS Actions
 router.post("/:id/return-preview", requirePermission("invoice:action:process_return"), invoiceController.previewReturnInvoice);
 router.post("/:id/return", requirePermission("invoice:action:process_return"), refuseDamagedWithoutMaintenance, invoiceController.processReturnInvoice);
 router.post("/:id/payments", requirePermission("invoice:action:add_payment"), invoiceController.addPayment); // <-- NEW
-router.post("/:id/payments/:paymentId/void", requirePermission("invoice:edit"), invoiceController.cancelPayment);
-router.post("/:id/payments/:paymentId/restore", requirePermission("invoice:edit"), invoiceController.restorePayment);
+router.post("/:id/payments/:paymentId/void", requireFeature("invoices.undo_payment"), requirePermission("invoice:edit"), invoiceController.cancelPayment);
+router.post("/:id/payments/:paymentId/restore", requireFeature("invoices.undo_payment"), requirePermission("invoice:edit"), invoiceController.restorePayment);
 router.post("/:id/complete", requirePermission("invoice:action:process_return"), invoiceController.completeInvoice);
 router.post("/:id/sale-returns", requirePermission("retail:return"), idempotency(), invoiceController.returnSaleItems);
-router.post("/:id/reopen", requirePermission("invoice:edit"), invoiceController.reopenInvoice);
+router.post("/:id/reopen", requireFeature("invoices.reopen"), requirePermission("invoice:edit"), invoiceController.reopenInvoice);
 // Governed by @geargrid/contracts: VaultToggleContract.
 // Request/response shape, path, and method all live in shared/geargrid-contracts
 // and are vendored into revampedBackend_Geargrid/vendor/@geargrid/contracts/.
@@ -74,14 +74,14 @@ router.patch("/:id/fees", requirePermission("invoice:edit"), invoiceController.u
 
 // 4. Reviews — invoice-scoped list/create
 router.get("/:id/reviews", requirePermission("invoice:view"), reviewController.listForInvoice);
-router.post("/:id/reviews", requirePermission("invoice:edit"), reviewController.createReview);
+router.post("/:id/reviews", requireFeature("invoices.reviews"), requirePermission("invoice:edit"), reviewController.createReview);
 
 // 5. Signatures — create capture session + list captured signatures.
 //    Public endpoints for the mobile sign page live under /api/signatures/*
 //    in signatureRoutes.js. Contract-governed via @geargrid/contracts.
 registerContract(router, CreateSignatureRequestContract, {
   basePath: "/invoices",
-  middlewares: [requirePermission("invoice:signature:request")],
+  middlewares: [requireFeature("invoices.signature"), requirePermission("invoice:signature:request")],
   handler: ({ params, body, req }) =>
     signatureService.createSignatureRequest(
       resolveTenantModels(req),

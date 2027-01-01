@@ -1,3 +1,4 @@
+import { requireFeature } from "../middlewares/planMiddleware.js";
 import express from "express";
 import * as tenantConfigController from "../controllers/tenantConfigController.js";
 import {
@@ -38,14 +39,14 @@ router.route("/")
 // PUT /api/config/bill — merges only those fields into custom_settings
 router.route("/bill")
   .get(requirePermission("config:view"), getBillDetails)
-  .put(requirePermission("config:manage"), updateBillDetails);
+  .put(requireFeature("settings.bill"), requirePermission("config:manage"), updateBillDetails);
 
 // GET /api/config/bill-print — how this shop's bills print. Any signed-in staff member: it only holds
 // what is printed on the customer's paper, and the counter needs it to print.
 // PUT /api/config/bill-print — changes the choices that were sent
 router.route("/bill-print")
   .get(getBillPrint)
-  .put(requirePermission("config:manage"), updateBillPrint);
+  .put(requireFeature("settings.bill"), requirePermission("config:manage"), updateBillPrint);
 
 // Rental terms — surface read-access to any staff, write-access to config managers.
 registerContract(router, GetRentalTermsContract, {
@@ -92,6 +93,7 @@ router
     }),
   )
   .put(
+    requireFeature("customers.risk", "invoices.return_day"),
     requirePermission("config:manage"),
     catchAsync(async (req, res) => {
       res.status(200).json({ status: "success", data: await updateRiskSettings(resolveTenantModels(req), req.body) });

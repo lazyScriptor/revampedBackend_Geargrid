@@ -15,7 +15,7 @@ router.use(freshAccruals);
 router.get("/invoices", requireFeature("accounting.invoices"), requirePermission("accounting:view"), accountingController.getInvoices);
 router.get("/payments", requireFeature("accounting.payments"), requirePermission("accounting:view"), accountingController.getPayments);
 router.get("/expenses", requireFeature("accounting.expenses"), requirePermission("accounting:view"), accountingController.getExpenses);
-router.get("/hardware", requireFeature("accounting.payments"), requirePermission("accounting:view"), accountingController.getHardware);
+router.get("/hardware", requireFeature("invoices.hardware"), requirePermission("accounting:view"), accountingController.getHardware);
 router.get("/journal", requireFeature("accounting.journal"), requirePermission("accounting:view"), accountingController.getJournal);
 router.get("/charts", requireFeature("accounting.overview"), requirePermission("accounting:view"), accountingController.getCharts);
 

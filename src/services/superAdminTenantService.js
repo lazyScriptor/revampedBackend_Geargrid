@@ -1,6 +1,5 @@
 import { Op } from "sequelize";
 import { permissionRows } from "../config/permissionCatalog.js";
-import jwt from "jsonwebtoken";
 import bcrypt from "bcrypt";
 import crypto from "crypto";
 import fs from "node:fs";
@@ -11,6 +10,7 @@ import { masterSequelize, getTenantConnection } from "../config/database.js";
 import { initTenantModels } from "../models/index.js";
 import AppError from "../utils/AppError.js";
 import { normalizeOverrides } from "../config/planCatalog.js";
+import { openSession, SUPPORT_HOURS } from "./authService.js";
 import { clearPlanCache, countUsage, getTenantPlan } from "./planService.js";
 import { buildShopNotice } from "../config/paymentNotice.js";
 import { getNoticeDefaults } from "./paymentNoticeService.js";
@@ -849,58 +849,39 @@ export const getPlatformDashboard = async () => {
 // ============================================================================
 // IMPERSONATION ENGINE
 // ============================================================================
-export const generateImpersonationToken = async (superAdminId, tenantId, targetUserId) => {
+/**
+ * Opens a shop for GearGrid's own admin. No shop password is used and nothing is added to the shop's
+ * users: it is one of the shop's own logins, by default its top admin. Every opening is written to the
+ * super admin log.
+ */
+export const openShop = async (superAdminId, tenantId, targetUserId = null) => {
   const { Tenant, AuditLog } = getMasterModels();
-
   const tenant = await Tenant.findByPk(tenantId);
   if (!tenant) throw new AppError("Tenant not found.", 404);
 
-  const conn = await getTenantConnection(
-    tenant.db_name,
-    tenant.db_user,
-    tenant.encrypted_db_pass,
-    tenant.db_host,
-  );
+  const conn = await getTenantConnection(tenant.db_name, tenant.db_user, tenant.encrypted_db_pass, tenant.db_host);
   const models = initTenantModels(conn);
-
-  const targetUser = await models.User.findByPk(targetUserId, {
-    include: [
-      { model: models.Role, attributes: ["role_name"], through: { attributes: [] } },
-    ],
+  const users = await models.User.findAll({
+    where: { is_active: true, ...(targetUserId ? { user_id: targetUserId } : {}) },
+    include: [{ model: models.Role, attributes: ["hierarchy_level"], through: { attributes: [] } }],
+    order: [["user_id", "ASC"]],
   });
+  const level = (u) => Math.max(-1, ...(u.Roles ?? []).map((r) => Number(r.hierarchy_level) || 0));
+  const user = users.filter((u) => u.Roles?.length).sort((a, b) => level(b) - level(a))[0];
+  if (!user) throw new AppError(targetUserId ? "This user is switched off or has no role." : "This shop has no active user to open it with.", 404);
 
-  if (!targetUser) throw new AppError("Target user not found in tenant database.", 404);
-
-  const roles = targetUser.Roles.map((r) => r.role_name);
-
-  const impersonationToken = jwt.sign(
-    {
-      userId: targetUser.user_id,
-      username: targetUser.username,
-      roles,
-      warehouseId: targetUser.warehouse_id,
-      tenantDbName: tenant.db_name,
-      isImpersonation: true,
-      superAdminId,
-    },
-    process.env.JWT_SECRET,
-    { expiresIn: "15m" },
+  const session = await openSession(
+    { email: user.email, db_name: tenant.db_name, db_user: tenant.db_user, encrypted_db_pass: tenant.encrypted_db_pass, db_host: tenant.db_host },
+    { support: { superAdminId } },
   );
-
   await AuditLog.create({
     super_admin_id: superAdminId,
     action: "IMPERSONATION",
     target_tenant_id: tenantId,
-    target_user_id: targetUserId,
-    metadata: { targetUsername: targetUser.username, tenantDbName: tenant.db_name },
+    target_user_id: user.user_id,
+    metadata: { targetUsername: user.username, tenantDbName: tenant.db_name },
   });
-
-  return {
-    impersonationToken,
-    user: { id: targetUser.user_id, username: targetUser.username, email: targetUser.email, roles },
-    tenantDbName: tenant.db_name,
-    expiresIn: "15 minutes",
-  };
+  return { token: session.accessToken, user: session.user, shop: tenant.display_name, hours: SUPPORT_HOURS };
 };
 
 // ============================================================================

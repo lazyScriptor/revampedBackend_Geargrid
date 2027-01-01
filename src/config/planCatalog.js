@@ -2,11 +2,27 @@
 // the plans themselves (PLATFORM_CONFIG), but only code can decide what a feature key protects, so
 // the list of keys lives here. A key added later simply starts at its default for stored plans.
 //
-// Everything not listed (invoices, partial returns, customers, machines, photos, signatures, sending
-// a WhatsApp from an invoice, the dashboard) is part of the product and is never switched off.
+// A feature that used to be part of every shop starts ON in every tier (BASIC_ON), so adding its
+// switch changes nothing until someone turns it off.
+//
+// Everything not listed (making and finishing bills, taking payments and returns, customers,
+// machines, printing, the dashboard, users) is the product itself and is never switched off.
 export const TIERS = ["Basic", "Pro", "Enterprise"];
 
 export const FEATURE_GROUPS = [
+  { key: "invoices", features: [
+    { key: "invoices.hardware" }, { key: "invoices.discount" }, { key: "invoices.transport" },
+    { key: "invoices.bill_date" }, { key: "invoices.return_day" }, { key: "invoices.on_behalf" }, { key: "invoices.held_id" }, { key: "invoices.price_slip" },
+    { key: "invoices.signature" }, { key: "invoices.whatsapp" }, { key: "invoices.settle" },
+    { key: "invoices.undo_payment" }, { key: "invoices.reopen" }, { key: "invoices.delete" },
+    { key: "invoices.reviews" }, { key: "invoices.print_history" },
+  ] },
+  { key: "customers", features: [
+    { key: "customers.id_photos" },
+    // The card is read from its photos.
+    { key: "customers.id_reading", requires: "customers.id_photos" },
+    { key: "customers.risk" }, { key: "customers.levels" }, { key: "customers.call_today" },
+  ] },
   { key: "accounting", features: [
     { key: "accounting.overview" }, { key: "accounting.invoices" }, { key: "accounting.payments" },
     { key: "accounting.expenses" }, { key: "accounting.receivables" }, { key: "accounting.journal" },
@@ -22,17 +38,21 @@ export const FEATURE_GROUPS = [
     { key: "cash_locker" },
     { key: "messages" },
     { key: "phone_assistant" },
+    { key: "activity" },
   ] },
   { key: "data", features: [
     { key: "data.imports" }, { key: "data.add_machines" }, { key: "data.equipment_sheet" }, { key: "data.exports" },
   ] },
-  { key: "admin", features: [{ key: "admin.roles" }] },
+  { key: "admin", features: [{ key: "admin.roles" }, { key: "settings.bill" }, { key: "settings.festive" }] },
   { key: "retail", features: [{ key: "retail" }] },
 ];
 
 export const FEATURES = FEATURE_GROUPS.flatMap((g) => g.features);
 export const FEATURE_KEYS = FEATURES.map((f) => f.key);
 export const LIMIT_KEYS = ["max_equipment", "max_users", "max_locations"];
+
+/** Every shop had these before they got a switch. */
+const BASIC_ON = FEATURE_KEYS.filter((k) => /^(invoices|customers|settings)\./.test(k) || k === "activity");
 
 const allOn = () => Object.fromEntries(FEATURE_KEYS.map((k) => [k, true]));
 
@@ -41,7 +61,7 @@ export const DEFAULT_PLANS = {
     price: 5900,
     limits: { max_equipment: 200, max_users: 3, max_locations: 1 },
     features: {
-      ...Object.fromEntries(FEATURE_KEYS.map((k) => [k, false])),
+      ...Object.fromEntries(FEATURE_KEYS.map((k) => [k, BASIC_ON.includes(k)])),
       "accounting.overview": true,
       "accounting.invoices": true,
       "accounting.payments": true,

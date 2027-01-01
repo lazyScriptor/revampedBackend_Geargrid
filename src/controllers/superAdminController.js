@@ -230,17 +230,11 @@ export const updateGlobalCors = catchAsync(async (req, res) => {
 // IMPERSONATION
 // ============================================================================
 export const impersonate = catchAsync(async (req, res) => {
-  const { targetUserId } = req.body;
-  const data = await superAdminTenantService.generateImpersonationToken(
-    req.superAdmin.superAdminId,
-    req.params.id,
-    targetUserId,
-  );
+  const data = await superAdminTenantService.openShop(req.superAdmin.superAdminId, req.params.id, req.body?.targetUserId ?? null);
 
-  res.cookie("accessToken", data.impersonationToken, {
-    ...cookieOptions,
-    maxAge: 15 * 60 * 1000,
-  });
+  res.cookie("accessToken", data.token, { ...cookieOptions, maxAge: data.hours * 60 * 60 * 1000 });
+  // Another shop's login left in this browser must not quietly take over when this one ends.
+  res.clearCookie("refreshToken", cookieOptions);
 
   res.status(200).json({ status: "success", data });
 });

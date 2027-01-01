@@ -78,6 +78,9 @@ export const getTenantPlan = async (dbName) => {
   }
 };
 
+/** True unless this shop's plan leaves it out. For code that isn't a route. */
+export const planIncludes = async (models, key) => (await getTenantPlan(models?.sequelize?.config?.database))?.features?.[key] !== false;
+
 export const countUsage = async (models) => {
   const [max_equipment, max_users, max_locations] = await Promise.all([
     models.Equipment.count({ where: { is_archived: false } }),

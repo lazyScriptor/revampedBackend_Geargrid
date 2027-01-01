@@ -12,7 +12,9 @@ router.use(freshAccruals);
 
 // Using the hub (compose, open a chat, history, opt-out)
 router.get("/worklist", requireFeature("messages"), requirePermission("whatsapp:send"), whatsapp.getWorklist);
-router.post("/compose", requirePermission("whatsapp:send"), whatsapp.compose);
+// The button on a bill and the Messages worklist write the same messages.
+const sendOn = requireFeature("invoices.whatsapp", "messages");
+router.post("/compose", sendOn, requirePermission("whatsapp:send"), whatsapp.compose);
 router.post("/log", requirePermission("whatsapp:send"), whatsapp.logMessage);
 router.patch("/log/:id/sent", requirePermission("whatsapp:send"), whatsapp.confirmSent);
 router.get("/log", requireFeature("messages"), requirePermission("whatsapp:send"), whatsapp.listLog);

@@ -19,6 +19,7 @@ import catchAsync from "../utils/catchAsync.js";
 import { getCachedTenantConnection } from "../config/database.js";
 import { initTenantModels } from "../models/index.js";
 import { getCallToday, getNewBillRisk } from "../services/customerRiskService.js";
+import { refuseOffSettlementParts, requireFeature } from "../middlewares/planMiddleware.js";
 import customerPhotoRoutes from "./customerPhotoRoutes.js";
 import { findCustomerByNic } from "../utils/nic.js";
 import { restoreCustomer } from "../services/customerService.js";
@@ -66,6 +67,7 @@ const modelsOf = (req) => initTenantModels(getCachedTenantConnection(req.user.te
 // Who to call today: late money and machines past their return day (MUST be before /:id)
 router.get(
   "/call-today",
+  requireFeature("customers.call_today"),
   requirePermission("customer:view"),
   catchAsync(async (req, res) => {
     res.status(200).json({ status: "success", data: await getCallToday(modelsOf(req)) });
@@ -127,17 +129,22 @@ router.get(
 );
 router.post(
   '/:id/settlement/preview',
+  requireFeature("invoices.settle"),
+  refuseOffSettlementParts,
   requirePermission("invoice:action:process_return", "invoice:action:add_payment"),
   settlementController.preview,
 );
 router.post(
   '/:id/settlement',
+  requireFeature("invoices.settle"),
+  refuseOffSettlementParts,
   requirePermission("invoice:action:process_return", "invoice:action:add_payment"),
   settlementIdempotency({ scope: (req) => `POST:/api/customers/${req.params.id}/settlement` }),
   settlementController.save,
 );
 router.post(
   '/:id/settlement/complete-bills',
+  requireFeature("invoices.settle"),
   requirePermission("invoice:action:process_return"),
   settlementController.completeBills,
 );
@@ -145,16 +152,19 @@ router.post(
 // Customer Tiers: manual override & history
 router.get(
   '/:id/tier-history',
+  requireFeature("customers.levels"),
   requirePermission("customer:view"),
   getCustomerTierHistory,
 );
 router.put(
   '/:id/tier-override',
+  requireFeature("customers.levels"),
   requirePermission("customer:tier_override"),
   setCustomerTierOverride,
 );
 router.delete(
   '/:id/tier-override',
+  requireFeature("customers.levels"),
   requirePermission("customer:tier_override"),
   clearCustomerTierOverride,
 );

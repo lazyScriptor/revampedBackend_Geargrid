@@ -3,6 +3,7 @@ import multer from "multer";
 import AppError from "../utils/AppError.js";
 import catchAsync from "../utils/catchAsync.js";
 import { requirePermission } from "../middlewares/authMiddleware.js";
+import { requireFeature } from "../middlewares/planMiddleware.js";
 import { getCachedTenantConnection } from "../config/database.js";
 import { initTenantModels } from "../models/index.js";
 import { MAX_IMAGE_BYTES, cancelPhotoRequest } from "../services/equipmentPhotoService.js";
@@ -28,17 +29,19 @@ export const receiveCustomerPhotos = (req, res, next) =>
 const router = express.Router();
 const modelsOf = (req) => initTenantModels(getCachedTenantConnection(req.user.tenantDbName));
 const ok = (res, data) => res.status(200).json({ status: "success", data });
+const photosOn = requireFeature("customers.id_photos");
+const readingOn = requireFeature("customers.id_reading");
 const canAdd = requirePermission("customer:create", "customer:edit");
 const canSee = requirePermission("customer:view");
 
 // Filling the new customer form from the card
 router.get("/id-reader", canAdd, catchAsync(async (req, res) => ok(res, await getReader(modelsOf(req)))));
-router.put("/id-reader", requirePermission("config:manage"), catchAsync(async (req, res) => ok(res, await saveReader(modelsOf(req), req.body))));
-router.post("/read-id", canAdd, catchAsync(async (req, res) => {
+router.put("/id-reader", readingOn, requirePermission("config:manage"), catchAsync(async (req, res) => ok(res, await saveReader(modelsOf(req), req.body))));
+router.post("/read-id", readingOn, canAdd, catchAsync(async (req, res) => {
   ok(res, await readId(modelsOf(req), { photoIds: req.body.photo_ids, sample: req.body.sample, userId: req.user.userId }));
 }));
 
-router.post("/photo-requests", canAdd, catchAsync(async (req, res) => {
+router.post("/photo-requests", photosOn, canAdd, catchAsync(async (req, res) => {
   ok(res, await photos.createCustomerPhotoRequest(modelsOf(req), { kind: req.body.kind, customerId: req.body.customer_id, label: req.body.label, userId: req.user.userId }));
 }));
 router.get("/photo-requests/:token", canAdd, catchAsync(async (req, res) => {
@@ -51,10 +54,10 @@ router.delete("/photo-requests/:token", canAdd, catchAsync(async (req, res) => {
 const save = catchAsync(async (req, res) => {
   ok(res, { photos: await photos.savePhotos(modelsOf(req), { tenantDbName: req.user.tenantDbName, customerId: Number(req.params.id) || null, userId: req.user.userId, files: req.photoFiles }) });
 });
-router.post("/photos", canAdd, receiveCustomerPhotos, save);
-router.post("/:id/photos", canAdd, receiveCustomerPhotos, save);
+router.post("/photos", photosOn, canAdd, receiveCustomerPhotos, save);
+router.post("/:id/photos", photosOn, canAdd, receiveCustomerPhotos, save);
 // Photos taken for a "new" customer who turned out to be here already
-router.post("/:id/photos/attach", canAdd, catchAsync(async (req, res) => {
+router.post("/:id/photos/attach", photosOn, canAdd, catchAsync(async (req, res) => {
   await photos.attachPhotos(modelsOf(req), { customerId: Number(req.params.id), photoIds: req.body.photo_ids, userId: req.user.userId });
   ok(res, null);
 }));

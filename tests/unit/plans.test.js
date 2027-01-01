@@ -28,7 +28,8 @@ vi.mock("../../src/models/index.js", () => ({
 
 import { DEFAULT_PLANS, FEATURE_KEYS, effectivePlan, normalizeOverrides, normalizePlans } from "../../src/config/planCatalog.js";
 import { capImportedMachines, clearPlanCache, getPlansForEditor, getTenantPlan, savePlans } from "../../src/services/planService.js";
-import { enforceLimit, refuseDamagedWithoutMaintenance, requireFeature } from "../../src/middlewares/planMiddleware.js";
+import { readFileSync, readdirSync } from "node:fs";
+import { enforceLimit, refuseDamagedWithoutMaintenance, refuseOffBillParts, refuseOffSettlementParts, requireFeature } from "../../src/middlewares/planMiddleware.js";
 
 const run = async (mw, req) => {
   const next = vi.fn();
@@ -169,5 +170,60 @@ describe("imports under the limit", () => {
     ]);
     expect(allowed.map((r) => r.equipment_name)).toEqual(["old", "new one"]);
     expect(refused.map((r) => r.equipment_name)).toEqual(["new two"]);
+  });
+});
+
+describe("parts of a bill", () => {
+  const off = (...keys) => {
+    master.tenant = { tier: "Basic", feature_flags: { plan_overrides: { features: Object.fromEntries(keys.map((k) => [k, false])) } } };
+  };
+  const full = {
+    fees: { discount: 100, transport: 200 }, hardware_items: [{ name: "Nails", amount: 50 }], issued_date: "2026-12-01",
+    held_document_type: "nic", borrowed_on_behalf_of_customer_id: 4,
+  };
+  it("new switches start on in every tier, and a stored plan without them gets them on", () => {
+    const added = FEATURE_KEYS.filter((k) => /^(invoices|customers|settings)\./.test(k) || k === "activity");
+    expect(added.length).toBeGreaterThan(20);
+    const stored = normalizePlans({ Basic: { features: { messages: false } } });
+    for (const tier of ["Basic", "Pro", "Enterprise"]) expect(added.filter((k) => !stored[tier].features[k])).toEqual([]);
+  });
+  it("a bill may use everything that is on", async () => {
+    expect(await run(refuseOffBillParts, { body: full })).toBeUndefined();
+  });
+  it.each([
+    ["invoices.discount", { fees: { discount: 100 } }],
+    ["invoices.discount", { discount_amount: 5 }],
+    ["invoices.transport", { fees: { transport: 200 } }],
+    ["invoices.hardware", { hardware_items: [{ name: "Nails", amount: 50 }] }],
+    ["invoices.bill_date", { issued_date: "2026-12-01" }],
+    ["invoices.on_behalf", { borrowed_on_behalf_of_customer_id: 4 }],
+  ])("refuses a new bill using %s when it is off", async (key, body) => {
+    off(key);
+    expect((await run(refuseOffBillParts, { body }))?.statusCode).toBe(403);
+    expect(await run(refuseOffBillParts, { body: { fees: { discount: 0, transport: 0 }, hardware_items: [], held_document_type: null } })).toBeUndefined();
+  });
+  it("keeps no ID when that is off, even when the bill doesn't say, and still makes the bill", async () => {
+    off("invoices.held_id");
+    for (const body of [{ held_document_type: "nic" }, {}]) {
+      const req = { user: { tenantDbName: "shop" }, body };
+      const next = vi.fn();
+      await refuseOffBillParts(req, {}, next);
+      expect(next.mock.calls[0][0]).toBeUndefined();
+      expect(req.body.held_document_type).toBeNull();
+    }
+  });
+  it("refuses a discount while settling when discounts are off", async () => {
+    off("invoices.discount");
+    expect((await run(refuseOffSettlementParts, { body: { discounts: [{ invoice_id: 1, pct: 10 }] } }))?.statusCode).toBe(403);
+    expect(await run(refuseOffSettlementParts, { body: { discounts: [] } })).toBeUndefined();
+  });
+  it("reading the card goes off with the ID photos", () => {
+    expect(effectivePlan(normalizePlans({}), "Basic", { features: { "customers.id_photos": false } }).features["customers.id_reading"]).toBe(false);
+  });
+  it("every key is checked by the server, or is one that only changes the screen", () => {
+    const files = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((f) => (f.isDirectory() ? files(`${dir}/${f.name}`) : [`${dir}/${f.name}`]));
+    const code = files("src").filter((f) => f.endsWith(".js") && !f.endsWith("planCatalog.js")).map((f) => readFileSync(f, "utf8")).join("\n");
+    const screenOnly = ["invoices.price_slip", "settings.festive"];
+    expect(FEATURE_KEYS.filter((k) => !code.includes(`"${k}"`) && !screenOnly.includes(k))).toEqual([]);
   });
 });

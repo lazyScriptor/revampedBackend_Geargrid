@@ -17,6 +17,7 @@ import { notifyEvent } from "./pushEventService.js";
 import { isUserAdmin, userHasPermission } from "./userService.js";
 import { createSaleBillLinesAndTotals, ensureWalkInCustomer, fromCents, toCents } from "../modules/retail/index.js";
 import { checkNewBillRisk } from "./customerRiskService.js";
+import { planIncludes } from "./planService.js";
 import { recordActivity, resolveUserActivityVisibility } from "./activityService.js";
 import { validateReason } from "./activitySettingsService.js";
 import { parseJsonField } from "../utils/jsonFields.js";
@@ -1841,6 +1842,8 @@ export const toggleVaultStatus = async (models, invoiceId, userId) => {
           ? Boolean(customer.is_id_retained_currently)
           : false;
     const newStatus = !isCurrentlyRetained;
+    // Giving a kept ID back is always allowed.
+    if (newStatus && !(await planIncludes(models, "invoices.held_id"))) throw new AppError("Keeping a customer's ID isn't included in your plan. Contact GearGrid.", 403);
     const returnedAt = newStatus ? null : new Date();
 
     if (customer) {
@@ -1922,6 +1925,9 @@ export const updateInvoiceFees = async (models, invoiceId, payload, userId) => {
         ? Number(payload.discount_amount) || 0
         : oldDiscount;
 
+    // What is already on the bill may stay or go down; a part the plan leaves out can't be added to.
+    if (newDiscount > oldDiscount && !(await planIncludes(models, "invoices.discount"))) throw new AppError("Discounts aren't included in your plan. Contact GearGrid.", 403);
+    if (newTransport > oldTransport && !(await planIncludes(models, "invoices.transport"))) throw new AppError("Transport fees aren't included in your plan. Contact GearGrid.", 403);
     if (newTransport < 0 || newDiscount < 0) throw new AppError("Discount and transport cannot be negative.", 400);
 
     let validatedDiscountReason = null;

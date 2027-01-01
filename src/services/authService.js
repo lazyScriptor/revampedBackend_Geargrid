@@ -39,6 +39,18 @@ export const loginUser = async (identifier, password) => {
     throw new AppError(BAD_LOGIN, 401);
   }
 
+  return openSession(globalUser);
+};
+
+/** How long GearGrid support may stay in a shop before opening it again from the console. */
+export const SUPPORT_HOURS = 2;
+
+/**
+ * Everything the app needs to be signed in as one person of one shop. `globalUser` is the shop's
+ * database details and that person's email. With `support`, GearGrid's own admin is using the shop:
+ * the session is short, can't be renewed, and never asks for a new password.
+ */
+export const openSession = async (globalUser, { support = null } = {}) => {
   // 2. Connect to the user's specific TENANT Database
   const tenantConnection = await getTenantConnection(
     globalUser.db_name,
@@ -52,7 +64,7 @@ export const loginUser = async (identifier, password) => {
   try {
     const { Tenant } = getMasterModels();
     const tenant = await Tenant.findOne({ where: { db_name: globalUser.db_name } });
-    if (tenant && tenant.subscription_status === "Suspended") {
+    if (!support && tenant && tenant.subscription_status === "Suspended") {
       throw new AppError(
         "Your organization's account has been suspended. Contact support.",
         403,
@@ -164,12 +176,13 @@ export const loginUser = async (identifier, password) => {
     // An admin might have 50 permissions, which would bloat the token size and slow down headers.
     warehouseId: tenantUser.warehouse_id,
     tenantDbName: globalUser.db_name,
+    ...(support ? { isImpersonation: true, superAdminId: support.superAdminId } : {}),
   };
 
   const accessToken = jwt.sign(tokenPayload, process.env.JWT_SECRET, {
-    expiresIn: "1d",
+    expiresIn: support ? `${SUPPORT_HOURS}h` : "1d",
   });
-  const refreshToken = jwt.sign(tokenPayload, process.env.JWT_REFRESH_SECRET, {
+  const refreshToken = support ? null : jwt.sign(tokenPayload, process.env.JWT_REFRESH_SECRET, {
     expiresIn: "7d",
   });
 
@@ -194,7 +207,7 @@ export const loginUser = async (identifier, password) => {
       permissions: effectivePermissions, // ✅ Now includes user-level overrides
       // Sent with the login so the menu is right from the first screen.
       plan: await getTenantPlan(globalUser.db_name),
-      must_change_password: !!tenantUser.must_change_password,
+      must_change_password: !support && !!tenantUser.must_change_password,
     },
   };
 };

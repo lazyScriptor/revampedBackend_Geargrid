@@ -354,7 +354,7 @@ export const getSummary = catchAsync(async (req, res) => {
       GROUP BY i.customer_id
     ) pay ON pay.customer_id = c.customer_id
     LEFT JOIN (
-      SELECT i.customer_id, COALESCE(SUM(GREATEST(0, ${owedExpr("i", "ps")})), 0) AS owed_total
+      SELECT i.customer_id, COALESCE(SUM(GREATEST(0, ${owedExpr("i", "ps.total_paid")})), 0) AS owed_total
       FROM INVOICES i
       LEFT JOIN ${PAID_PER_INVOICE_SQL} ps ON ps.invoice_id = i.invoice_id
       WHERE i.is_deleted = 0

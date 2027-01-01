@@ -14,6 +14,35 @@ export const requireFeature = (...keys) => async (req, res, next) => {
   next(refuse(plan));
 };
 
+const filled = (v) => Number(v) > 0;
+/** The parts of a new bill a plan can leave out, and how to tell that one is being used. */
+const BILL_PARTS = [
+  ["invoices.hardware", "Hardware items", (b) => Array.isArray(b.hardware_items) && b.hardware_items.length > 0],
+  ["invoices.discount", "A discount", (b) => filled(b.fees?.discount) || filled(b.discount) || filled(b.discount_amount)],
+  ["invoices.transport", "A transport fee", (b) => filled(b.fees?.transport) || filled(b.transport_fee)],
+  ["invoices.bill_date", "Changing the bill date", (b) => Boolean(b.issued_date)],
+  ["invoices.on_behalf", "A bill for someone else", (b) => Boolean(b.borrowed_on_behalf_of_customer_id)],
+];
+/** A discount added while settling several bills together. */
+const SETTLEMENT_PARTS = [["invoices.discount", "A discount", (b) => Array.isArray(b.discounts) && b.discounts.some((d) => filled(d?.amount ?? d?.pct))]];
+
+const refuseParts = (parts) => async (req, res, next) => {
+  const used = parts.filter(([, , uses]) => uses(req.body ?? {}));
+  if (!used.length) return next();
+  const plan = await getTenantPlan(req.user?.tenantDbName);
+  const off = plan && used.find(([key]) => plan.features[key] === false);
+  next(off ? new AppError(`${off[1]} isn't included in your ${plan.tier} plan. Remove it, or contact GearGrid.`, 403) : undefined);
+};
+
+const refuseBillParts = refuseParts(BILL_PARTS);
+export const refuseOffBillParts = async (req, res, next) => {
+  // A bill keeps the NIC unless told otherwise, so without this part it is told otherwise, not refused.
+  const plan = await getTenantPlan(req.user?.tenantDbName);
+  if (plan?.features["invoices.held_id"] === false) req.body = { ...req.body, held_document_type: null };
+  return refuseBillParts(req, res, next);
+};
+export const refuseOffSettlementParts = refuseParts(SETTLEMENT_PARTS);
+
 /** Run after protect. `adding(req)` says how many the request adds; zero or less is always fine. */
 export const enforceLimit = (limitKey, adding = () => 1) => async (req, res, next) => {
   try {
