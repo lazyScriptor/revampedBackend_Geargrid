@@ -17,7 +17,8 @@ const actorLabel = async (models, userId) => {
 
 // GET /locker/status
 export const getStatus = catchAsync(async (req, res) => {
-  ok(res, await locker.getStatus(getModels(req), { viewer: { userId: req.user.userId, canManage: canManage(req) } }));
+  const status = await locker.getStatus(getModels(req), { viewer: { userId: req.user.userId, canManage: canManage(req) } });
+  ok(res, canManage(req) ? status : locker.withoutExpected(status));
 });
 
 // POST /locker/opening  { amount, reason? }
@@ -31,7 +32,12 @@ export const recordOpening = catchAsync(async (req, res) => {
 export const recordClosing = catchAsync(async (req, res) => {
   const models = getModels(req);
   const { counted, sent_home, reason } = req.body || {};
-  ok(res, await locker.recordClosing(models, { counted, sent_home, reason, userId: req.user.userId, userLabel: await actorLabel(models, req.user.userId) }), 201);
+  ok(res, await locker.recordClosing(models, { counted, sent_home, reason, blind: !canManage(req), userId: req.user.userId, userLabel: await actorLabel(models, req.user.userId) }), 201);
+});
+
+// PATCH /locker/counts/:id/reason  { reason }
+export const explainCount = catchAsync(async (req, res) => {
+  ok(res, await locker.explainCount(getModels(req), { countId: req.params.id, reason: req.body?.reason, userId: req.user.userId }));
 });
 
 // POST /locker/expenses  { amount, category?, description? }

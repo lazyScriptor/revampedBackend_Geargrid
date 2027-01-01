@@ -12,6 +12,7 @@ router.use(requireFeature("cash_locker"));
 router.get("/status", requirePermission("locker:count", "locker:manage"), locker.getStatus);
 router.post("/opening", requirePermission("locker:count"), locker.recordOpening);
 router.post("/closing", requirePermission("locker:count"), locker.recordClosing);
+router.patch("/counts/:id/reason", requirePermission("locker:count"), locker.explainCount);
 router.post("/expenses", requirePermission("locker:count"), locker.recordExpense);
 router.get("/tiles", requirePermission("locker:count", "locker:manage"), locker.listTiles);
 router.post("/moves", requirePermission("locker:count"), locker.recordMove);

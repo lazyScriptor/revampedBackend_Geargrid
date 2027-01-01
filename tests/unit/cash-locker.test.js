@@ -7,6 +7,8 @@ import {
   getStatus,
   recordOpening,
   recordClosing,
+  explainCount,
+  withoutExpected,
   startLocker,
   changePaymentMethod,
   DEFAULT_FLOAT,
@@ -204,6 +206,26 @@ describe("the worked example: day 1 and day 2", () => {
     expect(count.sent_home).toBe(2700);
     expect(count.left_in_drawer).toBe(9500);
     expect(models._notifications[0].type).toBe("warning");
+  });
+
+  it("someone who only counts is told nothing first, and the first amount typed is the one saved", async () => {
+    const counts = [row({ kind: "OPENING", business_date: "2026-11-02", counted_at: at("2026-11-02T09:00:00"), left_in_drawer: 5000 })];
+    const models = buildModels({ counts });
+    const now = at("2026-11-02T18:00:00");
+    const seen = withoutExpected(await getStatus(models, { now }));
+    expect(seen).toMatchObject({ blind: true, expected_now: null, send_home: null, drawer_change: null, last_count: null });
+    expect(seen.keep).toBe(1500);
+
+    const { count } = await recordClosing(models, { counted: 4900, blind: true, userId: 2, now });
+    expect(count).toMatchObject({ counted_amount: 4900, difference: -100 });
+    expect(models._notifications[0].message).toMatch(/100 short\.$/);
+
+    const saved = { count_id: 9, counted_by_user_id: 2, reason: null, update: async (v) => Object.assign(saved, v) };
+    models.CashLockerCount.findByPk = async () => saved;
+    await expect(explainCount(models, { countId: 9, reason: "x", userId: 3 })).rejects.toThrow(/not found/i);
+    await explainCount(models, { countId: 9, reason: "gave wrong change", userId: 2 });
+    await expect(explainCount(models, { countId: 9, reason: "another story", userId: 2 })).rejects.toThrow(/already/);
+    expect(saved.reason).toBe("gave wrong change");
   });
 });
 

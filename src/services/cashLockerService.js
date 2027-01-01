@@ -273,6 +273,25 @@ export const getStatus = async (models, { now = new Date(), viewer } = {}) => {
   };
 };
 
+/**
+ * For someone who only counts: nothing that says what the drawer should hold, so the count is what
+ * is really there. They see the difference after the count is saved.
+ */
+export const withoutExpected = (status) => ({
+  ...status, blind: true, expected_now: null, send_home: null, drawer_change: null, last_count: null,
+});
+
+/** The person who counted says why it didn't match, once. */
+export const explainCount = async (models, { countId, reason, userId }) => {
+  const row = await models.CashLockerCount.findByPk(countId);
+  if (!row || row.counted_by_user_id !== userId) throw new AppError("Count not found", 404);
+  const note = String(reason ?? "").trim().slice(0, 1000);
+  if (!note) throw new AppError("Write a short reason.", 400);
+  if (row.reason) throw new AppError("A reason is already saved for this count.", 409);
+  await row.update({ reason: note });
+  return row;
+};
+
 // ─── counts ──────────────────────────────────────────────────────────────────
 
 const parseAmount = (v, label) => {
@@ -321,7 +340,7 @@ export const recordOpening = async (models, { amount, reason, userId, userLabel,
   return { count: row, owner_whatsapp: status.owner_whatsapp };
 };
 
-export const recordClosing = async (models, { counted: countedRaw, sent_home, reason, userId, userLabel, now = new Date() }) => {
+export const recordClosing = async (models, { counted: countedRaw, sent_home, reason, userId, userLabel, blind = false, now = new Date() }) => {
   const counted = parseAmount(countedRaw, "the amount you counted");
   const status = await getStatus(models, { now });
   if (!status.started) throw new AppError("The cash locker has not been started yet. Ask the owner to start it.", 409);
@@ -329,7 +348,8 @@ export const recordClosing = async (models, { counted: countedRaw, sent_home, re
   const expected = status.expected_now;
   const difference = money(counted - expected);
   const note = reason ? String(reason).trim().slice(0, 1000) : "";
-  if (Math.abs(difference) >= CENT && !note) {
+  // A blind count is saved as typed. Refusing it here would let someone try amounts until one fits.
+  if (Math.abs(difference) >= CENT && !note && !blind) {
     throw new AppError(`The count is ${differenceText(difference)}. Write a short reason before saving.`, 400);
   }
   const sent =
@@ -358,7 +378,7 @@ export const recordClosing = async (models, { counted: countedRaw, sent_home, re
     title: `Day closed: ${fmt(sent)} sent home`,
     message:
       `${userLabel || "Staff"} counted ${fmt(counted)} at ${timeInTz(now, status.timezone)}, kept ${fmt(counted - sent)}. ` +
-      (mismatch ? `Expected ${fmt(expected)}: ${differenceText(difference)}. Reason: ${note}` : "Count matches."),
+      (mismatch ? `Expected ${fmt(expected)}: ${differenceText(difference)}.${note ? ` Reason: ${note}` : ""}` : "Count matches."),
     payload: { count_id: row.count_id, kind: "CLOSING", counted, expected, difference, sent_home: sent },
   });
 
