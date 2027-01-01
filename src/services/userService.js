@@ -19,6 +19,17 @@ const getTenantId = async (dbName) => {
 // ENTERPRISE USER ADMINISTRATION
 // ==========================================
 
+/** An ID number belongs to one person. Having none is fine, for any number of people. */
+const refuseTakenNic = async (models, value, exceptUserId = null) => {
+  const nic_no = String(value ?? "").trim();
+  if (!nic_no) return;
+  const owner = await models.User.findOne({
+    where: { nic_no, ...(exceptUserId ? { user_id: { [Op.ne]: exceptUserId } } : {}) },
+    attributes: ["user_id"],
+  });
+  if (owner) throw new AppError("NIC number already registered.", 400);
+};
+
 export const createUser = async (models, tenantDbName, payload) => {
   const { email, username, password, first_name, last_name, nic_no, role_ids } = payload;
 
@@ -31,7 +42,6 @@ export const createUser = async (models, tenantDbName, payload) => {
   // 1. Pre-flight uniqueness checks before any writes
   const orConditions = [{ email }];
   if (username) orConditions.push({ username });
-  if (nic_no)   orConditions.push({ nic_no });
 
   const [existingTenant, existingGlobal, usernameTaken, tenantId] = await Promise.all([
     models.User.findOne({ where: { [Op.or]: orConditions } }),
@@ -44,8 +54,8 @@ export const createUser = async (models, tenantDbName, payload) => {
   if (existingTenant) {
     if (existingTenant.email === email)       throw new AppError("Email already in use.", 400);
     if (existingTenant.username === username) throw new AppError("Username already taken.", 400);
-    if (existingTenant.nic_no === nic_no)     throw new AppError("NIC number already registered.", 400);
   }
+  await refuseTakenNic(models, nic_no);
   if (existingGlobal) {
     throw new AppError("Email already registered globally. Cannot use this email.", 400);
   }
@@ -97,6 +107,9 @@ export const createUser = async (models, tenantDbName, payload) => {
 export const updateUser = async (models, userId, payload) => {
   const user = await models.User.findByPk(userId);
   if (!user) throw new AppError("User not found.", 404);
+
+  // Before anything is written, as the login lives in another database.
+  await refuseTakenNic(models, payload.nic_no, user.user_id);
 
   const { GlobalUser } = initMasterModels(masterSequelize);
 

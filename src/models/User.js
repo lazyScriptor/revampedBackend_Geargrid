@@ -15,7 +15,15 @@ export default (sequelize) => {
       password_hash: { type: DataTypes.STRING(255), allowNull: false },
       first_name: { type: DataTypes.STRING(100), allowNull: false },
       last_name: { type: DataTypes.STRING(100), allowNull: false },
-      nic_no: { type: DataTypes.STRING(20), allowNull: false, unique: true },
+      // Optional. "Not given" is NULL, never "": the column is unique, and only NULL may repeat.
+      nic_no: {
+        type: DataTypes.STRING(20),
+        allowNull: true,
+        unique: true,
+        set(value) {
+          this.setDataValue("nic_no", String(value ?? "").trim() || null);
+        },
+      },
       phone_number: { type: DataTypes.STRING(50), allowNull: true },
       address_line1: { type: DataTypes.STRING(255), allowNull: true },
       address_line2: { type: DataTypes.STRING(255), allowNull: true },
