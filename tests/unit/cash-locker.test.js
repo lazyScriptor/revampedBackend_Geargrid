@@ -22,6 +22,9 @@ const buildModels = ({ invoices = [], payments = [], expenses = [], counts = [],
   const notifications = [];
   const traces = [];
   const config = row({ timezone: "Asia/Colombo", custom_settings: float === undefined ? null : { cash_locker: { float } } });
+  // Like MySQL: a change made inside a transaction is only seen by reads that pass that transaction.
+  let staged = null;
+  const seenBy = (inv, transaction) => (staged && transaction === staged.t && staged.ids.includes(inv.invoice_id) ? { ...inv, ...staged.patch } : inv);
   const after = (where, field) => (where?.[field]?.[Op.gt] ? (x) => new Date(x[field]) > new Date(where[field][Op.gt]) : () => true);
   const invoiceView = (inv) => ({
     ...inv,
@@ -34,7 +37,18 @@ const buildModels = ({ invoices = [], payments = [], expenses = [], counts = [],
     _traces: traces,
     _counts: counts,
     _invoices: invoices,
-    sequelize: { transaction: async (fn) => fn({}) },
+    sequelize: {
+      transaction: async (fn) => {
+        const t = {};
+        try {
+          const result = await fn(t);
+          if (staged?.t === t) invoices.filter((i) => staged.ids.includes(i.invoice_id)).forEach((i) => Object.assign(i, staged.patch));
+          return result;
+        } finally {
+          staged = null;
+        }
+      },
+    },
     TenantConfig: { findOne: vi.fn(async () => config), create: vi.fn() },
     CashLockerCount: {
       findOne: vi.fn(async () => [...counts].sort((a, b) => new Date(b.counted_at) - new Date(a.counted_at))[0] || null),
@@ -46,12 +60,15 @@ const buildModels = ({ invoices = [], payments = [], expenses = [], counts = [],
       }),
     },
     Invoice: {
-      findAll: vi.fn(async () =>
+      findAll: vi.fn(async ({ transaction } = {}) =>
         invoices
+          .map((i) => seenBy(i, transaction))
           .filter((i) => i.status !== "Completed" && !i.advance_at_home && Number(i.advance_paid) > 0)
           .map((i) => row(invoiceView(i))),
       ),
-      update: vi.fn(async (patch, { where }) => invoices.filter((i) => where.invoice_id.includes(i.invoice_id)).forEach((i) => Object.assign(i, patch))),
+      update: vi.fn(async (patch, { where, transaction }) => {
+        staged = { t: transaction, ids: where.invoice_id, patch };
+      }),
     },
     Payment: {
       findAll: vi.fn(async ({ where }) =>
@@ -71,6 +88,7 @@ const buildModels = ({ invoices = [], payments = [], expenses = [], counts = [],
         include ? [row({ user_id: 1, first_name: "Owner", last_name: "", phone_number: "0777593701" })] : [],
       ),
     },
+    LockerCashMove: { findAll: vi.fn(async () => []) },
     Role: {},
     Permission: {},
     Customer: {},
