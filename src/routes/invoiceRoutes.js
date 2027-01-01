@@ -5,7 +5,7 @@ import * as printLogController from "../controllers/invoicePrintLogController.js
 import * as invoiceService from "../services/invoiceService.js";
 import { protect, requirePermission } from "../middlewares/authMiddleware.js";
 import { idempotency } from "../middlewares/idempotency.js";
-import { refuseDamagedWithoutMaintenance, refuseOffBillParts, requireFeature } from "../middlewares/planMiddleware.js";
+import { refuseDamagedWithoutMaintenance, refuseOffBillParts, refuseOncePrinted, requireFeature } from "../middlewares/planMiddleware.js";
 import { registerContract } from "../utils/contractAdapter.js";
 import { getCachedTenantConnection } from "../config/database.js";
 import { initTenantModels } from "../models/index.js";
@@ -43,7 +43,7 @@ router.delete("/reviews/:reviewId", requirePermission("invoice:edit"), reviewCon
 
 // Deleted-invoices report + delete/restore (MUST be before /:id)
 router.get("/deleted", requireFeature("reports.invoices"), requirePermission("invoice:restore", "invoice:delete:any"), invoiceController.getDeletedInvoices);
-router.delete("/:id", requireFeature("invoices.delete"), requirePermission("invoice:delete", "invoice:delete:any"), invoiceController.deleteInvoice);
+router.delete("/:id", requireFeature("invoices.delete"), requirePermission("invoice:delete", "invoice:delete:any"), refuseOncePrinted, invoiceController.deleteInvoice);
 router.post("/:id/restore", requirePermission("invoice:restore"), invoiceController.restoreInvoice);
 
 router.get("/:id", requirePermission("invoice:view"), invoiceController.getInvoiceById); // <-- NEW
@@ -54,7 +54,7 @@ router.get("/:id/print-logs", requireFeature("invoices.print_history"), requireP
 router.post("/:id/return-preview", requirePermission("invoice:action:process_return"), invoiceController.previewReturnInvoice);
 router.post("/:id/return", requirePermission("invoice:action:process_return"), refuseDamagedWithoutMaintenance, invoiceController.processReturnInvoice);
 router.post("/:id/payments", requirePermission("invoice:action:add_payment"), invoiceController.addPayment); // <-- NEW
-router.post("/:id/payments/:paymentId/void", requireFeature("invoices.undo_payment"), requirePermission("invoice:edit"), invoiceController.cancelPayment);
+router.post("/:id/payments/:paymentId/void", requireFeature("invoices.undo_payment"), requirePermission("invoice:edit"), refuseOncePrinted, invoiceController.cancelPayment);
 router.post("/:id/payments/:paymentId/restore", requireFeature("invoices.undo_payment"), requirePermission("invoice:edit"), invoiceController.restorePayment);
 router.post("/:id/complete", requirePermission("invoice:action:process_return"), invoiceController.completeInvoice);
 router.post("/:id/sale-returns", requirePermission("retail:return"), idempotency(), invoiceController.returnSaleItems);

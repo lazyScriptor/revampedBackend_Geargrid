@@ -17,19 +17,20 @@ vi.mock("../../src/models/master/index.js", () => ({
   }),
 }));
 vi.mock("../../src/config/database.js", () => ({ getCachedTenantConnection: () => ({}), masterSequelize: {}, getTenantConnection: async () => ({}) }));
-const usage = vi.hoisted(() => ({ machines: 0, users: 0, locations: 0 }));
+const usage = vi.hoisted(() => ({ machines: 0, users: 0, locations: 0, prints: 0 }));
 vi.mock("../../src/models/index.js", () => ({
   initTenantModels: () => ({
     Equipment: { count: async () => usage.machines },
     User: { count: async () => usage.users },
     Warehouse: { count: async () => usage.locations },
+    InvoicePrintLog: { count: async ({ where }) => (where.invoice_id === 7 ? usage.prints : 0) },
   }),
 }));
 
 import { DEFAULT_PLANS, FEATURE_KEYS, effectivePlan, normalizeOverrides, normalizePlans } from "../../src/config/planCatalog.js";
 import { capImportedMachines, clearPlanCache, getPlansForEditor, getTenantPlan, savePlans } from "../../src/services/planService.js";
 import { readFileSync, readdirSync } from "node:fs";
-import { enforceLimit, refuseDamagedWithoutMaintenance, refuseOffBillParts, refuseOffSettlementParts, requireFeature } from "../../src/middlewares/planMiddleware.js";
+import { enforceLimit, refuseDamagedWithoutMaintenance, refuseOffBillParts, refuseOffSettlementParts, refuseOncePrinted, requireFeature } from "../../src/middlewares/planMiddleware.js";
 
 const run = async (mw, req) => {
   const next = vi.fn();
@@ -43,7 +44,7 @@ beforeEach(() => {
   master.tenant = { tier: "Basic", feature_flags: {} };
   master.fail = false;
   master.upsert.mockClear();
-  Object.assign(usage, { machines: 0, users: 0, locations: 0 });
+  Object.assign(usage, { machines: 0, users: 0, locations: 0, prints: 0 });
 });
 
 describe("monthly credits in a plan", () => {
@@ -64,7 +65,7 @@ describe("plan rules", () => {
     expect(Basic.features["accounting.invoices"]).toBe(true);
     expect(Basic.features["accounting.journal"]).toBe(false);
     expect(Basic.features.maintenance).toBe(false);
-    expect(FEATURE_KEYS.filter((k) => k !== "retail" && !k.startsWith("locked.")).every((k) => Enterprise.features[k])).toBe(true);
+    expect(FEATURE_KEYS.filter((k) => !["retail", "invoices.print_lock"].includes(k) && !k.startsWith("locked.")).every((k) => Enterprise.features[k])).toBe(true);
     // Locked example screens are for plans without the real one.
     expect(FEATURE_KEYS.filter((k) => k.startsWith("locked.")).every((k) => Basic.features[k] && !Enterprise.features[k])).toBe(true);
     expect(Object.values(DEFAULT_PLANS).every((p) => p.features.ask_geargrid && p.credits === 1000)).toBe(true);
@@ -195,7 +196,7 @@ describe("parts of a bill", () => {
     held_document_type: "nic", borrowed_on_behalf_of_customer_id: 4,
   };
   it("new switches start on in every tier, and a stored plan without them gets them on", () => {
-    const added = FEATURE_KEYS.filter((k) => /^(invoices|customers|settings)\./.test(k) || k === "activity");
+    const added = FEATURE_KEYS.filter((k) => (/^(invoices|customers|settings)\./.test(k) && k !== "invoices.print_lock") || k === "activity");
     expect(added.length).toBeGreaterThan(20);
     const stored = normalizePlans({ Basic: { features: { messages: false } } });
     for (const tier of ["Basic", "Pro", "Enterprise"]) expect(added.filter((k) => !stored[tier].features[k])).toEqual([]);
@@ -238,5 +239,43 @@ describe("parts of a bill", () => {
     const code = files("src").filter((f) => f.endsWith(".js") && !f.endsWith("planCatalog.js")).map((f) => readFileSync(f, "utf8")).join("\n");
     const screenOnly = ["invoices.price_slip", "settings.festive", ...FEATURE_KEYS.filter((k) => k.startsWith("locked."))];
     expect(FEATURE_KEYS.filter((k) => !code.includes(`"${k}"`) && !screenOnly.includes(k))).toEqual([]);
+  });
+});
+
+describe("a printed bill is locked on the Basic plan", () => {
+  const bill = (id = "7", user = {}) => ({ params: { id }, user: { tenantDbName: "shop", ...user } });
+  const tier = (t, features = {}) => {
+    clearPlanCache();
+    master.tenant = { tier: t, feature_flags: { plan_overrides: { features } } };
+  };
+
+  it("is on for Basic only, also when the saved plans are older than the rule", () => {
+    const stored = normalizePlans({ Basic: { features: { messages: false } }, Pro: { features: {} }, Enterprise: { features: {} } });
+    expect(["Basic", "Pro", "Enterprise"].map((t) => stored[t].features["invoices.print_lock"])).toEqual([true, false, false]);
+  });
+  it("leaves a bill alone until it is printed, then refuses", async () => {
+    expect(await run(refuseOncePrinted, bill())).toBeUndefined();
+    usage.prints = 1;
+    expect((await run(refuseOncePrinted, bill()))?.statusCode).toBe(403);
+    expect(await run(refuseOncePrinted, bill("8"))).toBeUndefined();
+  });
+  it("doesn't touch other plans, and can be switched per shop", async () => {
+    usage.prints = 1;
+    for (const t of ["Pro", "Enterprise"]) {
+      tier(t);
+      expect(await run(refuseOncePrinted, bill())).toBeUndefined();
+    }
+    tier("Enterprise", { "invoices.print_lock": true });
+    expect((await run(refuseOncePrinted, bill()))?.statusCode).toBe(403);
+    tier("Basic", { "invoices.print_lock": false });
+    expect(await run(refuseOncePrinted, bill())).toBeUndefined();
+  });
+  it("lets GearGrid support put a mistake right", async () => {
+    usage.prints = 1;
+    expect(await run(refuseOncePrinted, bill("7", { isImpersonation: true }))).toBeUndefined();
+  });
+  it("guards deleting a bill and cancelling a payment", () => {
+    const routes = readFileSync("src/routes/invoiceRoutes.js", "utf8").split("\n").filter((l) => l.includes("refuseOncePrinted,") && l.startsWith("router."));
+    expect(routes.map((l) => l.match(/invoiceController\.(\w+)/)[1])).toEqual(["deleteInvoice", "cancelPayment"]);
   });
 });

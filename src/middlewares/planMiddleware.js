@@ -14,6 +14,22 @@ export const requireFeature = (...keys) => async (req, res, next) => {
   next(refuse(plan));
 };
 
+/**
+ * On plans with the print lock, a bill the customer holds on paper stays as it is. GearGrid support,
+ * inside the shop through "Open shop", can still put a real mistake right.
+ */
+export const refuseOncePrinted = async (req, res, next) => {
+  const plan = await getTenantPlan(req.user?.tenantDbName);
+  if (plan?.features["invoices.print_lock"] !== true || req.user.isImpersonation) return next();
+  try {
+    const { InvoicePrintLog } = initTenantModels(getCachedTenantConnection(req.user.tenantDbName));
+    const printed = await InvoicePrintLog.count({ where: { invoice_id: Number(req.params.id) } });
+    next(printed ? new AppError("This bill is already printed, so it can't be deleted and its payments can't be cancelled. Contact GearGrid if it is a mistake.", 403) : undefined);
+  } catch (err) {
+    next(err);
+  }
+};
+
 const filled = (v) => Number(v) > 0;
 /** The parts of a new bill a plan can leave out, and how to tell that one is being used. */
 const BILL_PARTS = [

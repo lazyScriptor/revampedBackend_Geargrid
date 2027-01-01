@@ -15,6 +15,8 @@ export const FEATURE_GROUPS = [
     { key: "invoices.bill_date" }, { key: "invoices.return_day" }, { key: "invoices.on_behalf" }, { key: "invoices.held_id" }, { key: "invoices.price_slip" },
     { key: "invoices.signature" }, { key: "invoices.whatsapp" }, { key: "invoices.settle" },
     { key: "invoices.undo_payment" }, { key: "invoices.reopen" }, { key: "invoices.delete" },
+    // A rule, not an extra: while it is on, a printed bill can't be deleted and its payments can't be cancelled.
+    { key: "invoices.print_lock" },
     { key: "invoices.reviews" }, { key: "invoices.print_history" },
   ] },
   { key: "customers", features: [
@@ -92,6 +94,7 @@ export const DEFAULT_PLANS = {
     credits: DEFAULT_ASK_CREDITS,
     features: {
       ...allOn(),
+      "invoices.print_lock": false,
       // Phone Assistant is Enterprise-only by default.
       phone_assistant: false,
       // Retail is off on every tier by default; enabled per shop via plan_overrides.
@@ -105,6 +108,7 @@ export const DEFAULT_PLANS = {
     features: {
       ...allOn(),
       ...noLocked(),
+      "invoices.print_lock": false,
       retail: false,
     },
   },
