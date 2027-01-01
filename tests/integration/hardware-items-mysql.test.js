@@ -61,7 +61,7 @@ describe.skipIf(!DB_URL)("hardware items on a bill, real MySQL", () => {
     expect(Number(saved.hardware_total)).toBe(1000);
     expect(saved.toJSON().hardware_items).toEqual([{ name: "Cutting disc", amount: 700 }, { name: "Drill bit", amount: 300 }]);
     expect(await parts(inv.invoice_id)).toEqual([1000]);
-    await expect(updateInvoiceFees(m, inv.invoice_id, { transport_fee: 200, discount_amount: 5201, discount_reason: { key: "other", note: "x y z" } }, user.user_id)).rejects.toThrow(/discount cannot be larger/);
+    await expect(updateInvoiceFees(m, inv.invoice_id, { line: { kind: "discount", change: 5201, reason: { key: "other", note: "x y z" } } }, user.user_id)).rejects.toThrow(/discount cannot be larger/);
   });
 
   it("rejects hardware without a machine", async () => {
