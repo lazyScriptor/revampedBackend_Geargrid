@@ -41,6 +41,7 @@ import { retailRoutes, approvalRoutes } from "./modules/retail/index.js";
 import activityRoutes from "./routes/activityRoutes.js";
 import settlementRoutes from "./routes/settlementRoutes.js";
 import customerTierRoutes from "./routes/customerTierRoutes.js";
+import askRoutes from "./routes/askRoutes.js";
 import { corsOrigins } from "./config/cors-config.js";
 import { dataChangeNotifier } from "./middlewares/dataChangeNotifier.js";
 
@@ -114,6 +115,7 @@ app.use("/api/approvals", approvalRoutes);
 app.use("/api/activity", activityRoutes);
 app.use("/api/settlements", settlementRoutes);
 app.use("/api/customer-tiers", customerTierRoutes);
+app.use("/api/ask", askRoutes);
 
 // Paired-PWA device pairing + pending-request discovery. All endpoints under
 // /api/public/devices/* are UN-AUTHENTICATED — the device_id or short pairing

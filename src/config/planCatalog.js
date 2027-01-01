@@ -45,21 +45,36 @@ export const FEATURE_GROUPS = [
   ] },
   { key: "admin", features: [{ key: "admin.roles" }, { key: "settings.bill" }, { key: "settings.festive" }] },
   { key: "retail", features: [{ key: "retail" }] },
+  // The header button where a shop asks GearGrid for help. Answers cost monthly credits.
+  { key: "help", features: [{ key: "ask_geargrid" }] },
+  // A main screen the shop doesn't have can still be shown to its top admin as a locked example.
+  // These switches only matter while the screen itself is off.
+  { key: "locked", features: [
+    { key: "locked.cash_locker" }, { key: "locked.maintenance" }, { key: "locked.accounting_overview" },
+    { key: "locked.accounting_expenses" }, { key: "locked.accounting_payments" }, { key: "locked.reports_financials" },
+    { key: "locked.reports_equipment" }, { key: "locked.customer_risk" }, { key: "locked.call_today" }, { key: "locked.activity" },
+  ] },
 ];
 
 export const FEATURES = FEATURE_GROUPS.flatMap((g) => g.features);
 export const FEATURE_KEYS = FEATURES.map((f) => f.key);
 export const LIMIT_KEYS = ["max_equipment", "max_users", "max_locations"];
 
-/** Every shop had these before they got a switch. */
-const BASIC_ON = FEATURE_KEYS.filter((k) => /^(invoices|customers|settings)\./.test(k) || k === "activity");
+export const DEFAULT_ASK_CREDITS = 1000;
+const MAX_ASK_CREDITS = 1_000_000;
+
+/** Every shop had these before they got a switch, plus what every tier gets from the start. */
+const BASIC_ON = FEATURE_KEYS.filter((k) => /^(invoices|customers|settings|locked)\./.test(k) || k === "activity" || k === "ask_geargrid");
 
 const allOn = () => Object.fromEntries(FEATURE_KEYS.map((k) => [k, true]));
+// An Enterprise shop has these screens. One switched off for it was meant to be gone, not advertised.
+const noLocked = () => Object.fromEntries(FEATURE_KEYS.filter((k) => k.startsWith("locked.")).map((k) => [k, false]));
 
 export const DEFAULT_PLANS = {
   Basic: {
     price: 5900,
     limits: { max_equipment: 200, max_users: 3, max_locations: 1 },
+    credits: DEFAULT_ASK_CREDITS,
     features: {
       ...Object.fromEntries(FEATURE_KEYS.map((k) => [k, BASIC_ON.includes(k)])),
       "accounting.overview": true,
@@ -74,6 +89,7 @@ export const DEFAULT_PLANS = {
   Pro: {
     price: 9900,
     limits: { max_equipment: null, max_users: 15, max_locations: null },
+    credits: DEFAULT_ASK_CREDITS,
     features: {
       ...allOn(),
       // Phone Assistant is Enterprise-only by default.
@@ -85,8 +101,10 @@ export const DEFAULT_PLANS = {
   Enterprise: {
     price: null,
     limits: { max_equipment: null, max_users: null, max_locations: null },
+    credits: DEFAULT_ASK_CREDITS,
     features: {
       ...allOn(),
+      ...noLocked(),
       retail: false,
     },
   },
@@ -106,6 +124,13 @@ const cleanLimit = (v, fallback) => {
   return Number.isInteger(n) && n >= 1 ? n : fallback;
 };
 
+/** A monthly credit amount, or the fallback when it isn't a whole number of credits. */
+const cleanCredits = (v, fallback) => {
+  if (v === null || v === undefined || v === "") return fallback;
+  const n = Number(v);
+  return Number.isInteger(n) && n >= 0 && n <= MAX_ASK_CREDITS ? n : fallback;
+};
+
 /** Any stored or submitted plans, as complete plans for every tier: unknown keys are dropped. */
 export const normalizePlans = (input) => {
   const out = {};
@@ -120,6 +145,7 @@ export const normalizePlans = (input) => {
     out[tier] = {
       price: given.price === undefined ? base.price : Number.isFinite(price) && price >= 0 ? price : base.price,
       limits,
+      credits: cleanCredits(given.credits, base.credits),
       features: applyRequires(features),
     };
   }
@@ -136,7 +162,8 @@ export const normalizeOverrides = (input) => {
     if (v === null) limits[key] = null;
     else if (v !== undefined && v !== "" && Number.isInteger(Number(v)) && Number(v) >= 1) limits[key] = Number(v);
   }
-  return { features, limits };
+  const credits = cleanCredits(input?.credits, undefined);
+  return { features, limits, ...(credits === undefined ? {} : { credits }) };
 };
 
 /** What one shop actually gets: its tier's plan plus its own exceptions. */
@@ -147,5 +174,6 @@ export const effectivePlan = (plans, tier, overrides) => {
     tier: plans[tier] ? tier : "Basic",
     features: applyRequires({ ...plan.features, ...own.features }),
     limits: { ...plan.limits, ...own.limits },
+    credits: own.credits ?? plan.credits,
   };
 };

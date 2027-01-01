@@ -46,6 +46,16 @@ beforeEach(() => {
   Object.assign(usage, { machines: 0, users: 0, locations: 0 });
 });
 
+describe("monthly credits in a plan", () => {
+  it("each tier has its own amount, and a shop can have another", () => {
+    const plans = normalizePlans({ Basic: { credits: 500 }, Pro: { credits: -1 }, Enterprise: { credits: 0 } });
+    expect([plans.Basic.credits, plans.Pro.credits, plans.Enterprise.credits]).toEqual([500, 1000, 0]);
+    expect(effectivePlan(plans, "Basic", { credits: 2500 }).credits).toBe(2500);
+    expect(effectivePlan(plans, "Basic", { credits: "x" }).credits).toBe(500);
+    expect(normalizeOverrides({ credits: 0 }).credits).toBe(0);
+  });
+});
+
 describe("plan rules", () => {
   it("Basic starts small and leaves Accounting and Reports partly on; Enterprise has everything", () => {
     const { Basic, Enterprise } = DEFAULT_PLANS;
@@ -54,7 +64,10 @@ describe("plan rules", () => {
     expect(Basic.features["accounting.invoices"]).toBe(true);
     expect(Basic.features["accounting.journal"]).toBe(false);
     expect(Basic.features.maintenance).toBe(false);
-    expect(FEATURE_KEYS.filter((k) => k !== "retail").every((k) => Enterprise.features[k])).toBe(true);
+    expect(FEATURE_KEYS.filter((k) => k !== "retail" && !k.startsWith("locked.")).every((k) => Enterprise.features[k])).toBe(true);
+    // Locked example screens are for plans without the real one.
+    expect(FEATURE_KEYS.filter((k) => k.startsWith("locked.")).every((k) => Basic.features[k] && !Enterprise.features[k])).toBe(true);
+    expect(Object.values(DEFAULT_PLANS).every((p) => p.features.ask_geargrid && p.credits === 1000)).toBe(true);
     expect(DEFAULT_PLANS.Basic.features.retail).toBe(false);
     expect(DEFAULT_PLANS.Pro.features.retail).toBe(false);
     expect(Enterprise.features.retail).toBe(false);
@@ -223,7 +236,7 @@ describe("parts of a bill", () => {
   it("every key is checked by the server, or is one that only changes the screen", () => {
     const files = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((f) => (f.isDirectory() ? files(`${dir}/${f.name}`) : [`${dir}/${f.name}`]));
     const code = files("src").filter((f) => f.endsWith(".js") && !f.endsWith("planCatalog.js")).map((f) => readFileSync(f, "utf8")).join("\n");
-    const screenOnly = ["invoices.price_slip", "settings.festive"];
+    const screenOnly = ["invoices.price_slip", "settings.festive", ...FEATURE_KEYS.filter((k) => k.startsWith("locked."))];
     expect(FEATURE_KEYS.filter((k) => !code.includes(`"${k}"`) && !screenOnly.includes(k))).toEqual([]);
   });
 });

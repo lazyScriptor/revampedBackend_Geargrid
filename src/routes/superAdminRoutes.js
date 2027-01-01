@@ -5,6 +5,7 @@ import fs from "fs";
 import * as superAdminController from "../controllers/superAdminController.js";
 import * as i18nController from "../controllers/i18nController.js";
 import * as rentalDayController from "../controllers/superAdminRentalDayController.js";
+import * as askController from "../controllers/superAdminAskController.js";
 import {
   protectSuperAdmin,
   logAuditAction,
@@ -127,6 +128,17 @@ router.patch(
   logAuditAction("CORS_UPDATED"),
   superAdminController.updateGlobalCors,
 );
+
+// Ask GearGrid: shops' questions and their help credits. The service writes the audit log, because
+// it knows which shop a question belongs to.
+router.get("/ask/waiting", askController.waiting);
+router.get("/ask/questions", askController.list);
+router.post("/ask/questions/:id/answer", askController.answer);
+router.post("/ask/questions/:id/decline", askController.decline);
+router.get("/ask/settings", askController.getSettings);
+router.put("/ask/settings", askController.saveSettings);
+router.get("/tenants/:id/credits", askController.credits);
+router.post("/tenants/:id/credits", askController.grant);
 
 // Audit Log
 router.get("/audit-log", superAdminController.getAuditLog);

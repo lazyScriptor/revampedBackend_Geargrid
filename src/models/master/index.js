@@ -9,6 +9,9 @@ import TranslationPackFactory from "./TranslationPack.js";
 import DevicePairingCodeFactory from "./DevicePairingCode.js";
 import DeviceRegistryFactory from "./DeviceRegistry.js";
 import PasswordResetCodeFactory from "./PasswordResetCode.js";
+import AskShopFactory from "./AskShop.js";
+import AskQuestionFactory from "./AskQuestion.js";
+import AskCreditEntryFactory from "./AskCreditEntry.js";
 
 let masterModels = null;
 
@@ -26,6 +29,9 @@ export const initMasterModels = (masterSequelize) => {
   const DevicePairingCode = DevicePairingCodeFactory(masterSequelize);
   const DeviceRegistry = DeviceRegistryFactory(masterSequelize);
   const PasswordResetCode = PasswordResetCodeFactory(masterSequelize);
+  const AskShop = AskShopFactory(masterSequelize);
+  const AskQuestion = AskQuestionFactory(masterSequelize);
+  const AskCreditEntry = AskCreditEntryFactory(masterSequelize);
 
   // Associations
   Tenant.hasMany(GlobalUser, { foreignKey: "target_tenant_id" });
@@ -49,6 +55,9 @@ export const initMasterModels = (masterSequelize) => {
     DevicePairingCode,
     DeviceRegistry,
     PasswordResetCode,
+    AskShop,
+    AskQuestion,
+    AskCreditEntry,
     sequelize: masterSequelize,
   };
 
