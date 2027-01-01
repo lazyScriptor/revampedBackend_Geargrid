@@ -173,14 +173,19 @@ const stillUseful = (layout, cards) => {
   return layout.filter((l) => cards.some((c) => c.widget_key === l.i)).length * 2 >= layout.length;
 };
 
-/** The first dashboard. With cards switched off, the ones left sit two to a row with no holes. */
+/**
+ * The first dashboard. With cards switched off, the ones left sit two to a row with no holes, in the
+ * app's own 4-column grid. (DEFAULT_LAYOUT is still in the old 12 columns: the app then uses its own.)
+ */
 export const startLayout = (cards) => {
   const on = new Set(cards.map((c) => c.widget_key));
   if (DEFAULT_LAYOUT.every((l) => on.has(l.i))) return DEFAULT_LAYOUT;
   const isChart = (key) => key.endsWith("_chart");
   const known = new Set([...DEFAULT_LAYOUT.map((l) => l.i), "expense_trend_chart"]);
-  const keys = cards.map((c) => c.widget_key).filter((k) => known.has(k));
-  return [...keys.filter(isChart), ...keys.filter((k) => !isChart(k))].map((i, n) => ({ i, x: (n % 2) * 6, y: Math.floor(n / 2) * 4, w: 6, h: 4 }));
+  const keys = [...on].filter((k) => known.has(k));
+  return [...keys.filter(isChart), ...keys.filter((k) => !isChart(k))].map((i, n) => ({
+    i, x: (n % 2) * 2, y: Math.floor(n / 2) * 3, w: 2, h: isChart(i) || i.endsWith("_kpi") ? 2 : 3,
+  }));
 };
 
 // Called per request so "today" is recomputed each time. Previously this was

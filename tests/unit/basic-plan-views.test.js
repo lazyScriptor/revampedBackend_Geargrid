@@ -41,7 +41,7 @@ describe("dashboard cards", () => {
     const config = await getConfig(models, 1, "Asia/Colombo");
     expect(keys(config)).toEqual(["expense_trend_chart", "outstanding_debt_kpi", "returns_today", "revenue_trend_chart"]);
     expect(config.layout.map((l) => [l.i, l.x, l.y])).toEqual([
-      ["revenue_trend_chart", 0, 0], ["expense_trend_chart", 6, 0], ["outstanding_debt_kpi", 0, 4], ["returns_today", 6, 4],
+      ["revenue_trend_chart", 0, 0], ["expense_trend_chart", 2, 0], ["outstanding_debt_kpi", 0, 3], ["returns_today", 2, 3],
     ]);
   });
 
