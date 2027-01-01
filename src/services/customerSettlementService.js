@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { getRentalDaySettings } from "./rentalDaySettingsService.js";
 import { Op, QueryTypes } from "sequelize";
 import { shareHardwarePayments } from "./hardwareItemsService.js";
 import AppError from "../utils/AppError.js";
@@ -13,6 +14,7 @@ import {
 } from "../utils/invoiceBalance.js";
 import {
   chargeableLateDays,
+  earlyReturnCredit,
   shopMoment,
   dayInShopTz,
   isOpenEndedLine,
@@ -530,7 +532,7 @@ export const getCustomerOpenBills = async (models, customerId, query = {}, { now
 
 // ── Return placement helpers ──────────────────────────────────────────────────
 
-const perUnitReturnCharge = (line, invoiceIssuedDate, actualReturnDate, actualReturnYmd) => {
+const perUnitReturnCharge = (line, invoiceIssuedDate, actualReturnDate, actualReturnYmd, onlyDaysUsed = false) => {
   const overdueEnabled = line.track_overdue !== false && line.track_overdue !== 0 && line.track_overdue !== "0";
   const openEnded = isOpenEndedLine(line);
   const extraDays = openEnded
@@ -538,7 +540,9 @@ const perUnitReturnCharge = (line, invoiceIssuedDate, actualReturnDate, actualRe
     : overdueEnabled
       ? chargeableLateDays(line, actualReturnYmd)
       : 0;
-  return extraDays > 0 ? extraDays * Number(line.locked_extra_daily_rate || 0) : 0;
+  if (extraDays > 0) return extraDays * Number(line.locked_extra_daily_rate || 0);
+  // Money coming off for unused days is less than no charge at all.
+  return onlyDaysUsed ? -earlyReturnCredit(line, lineOutMoment(line, invoiceIssuedDate), actualReturnDate, actualReturnYmd).credit : 0;
 };
 
 const placeReturnsAcrossBills = ({
@@ -547,6 +551,7 @@ const placeReturnsAcrossBills = ({
   splitRule,
   actualReturnDate,
   actualReturnYmd,
+  onlyDaysUsed = false,
 }) => {
   // Map invoice_id -> invoice, line_id -> { invoice, line, remaining }
   const invMap = new Map(invoices.map((inv) => [Number(inv.invoice_id), inv]));
@@ -641,8 +646,8 @@ const placeReturnsAcrossBills = ({
 
     if (splitRule === "cheaper_for_customer") {
       candidates.sort((a, b) => {
-        const ca = perUnitReturnCharge(a.line, a.invoice.issued_date, actualReturnDate, actualReturnYmd);
-        const cb = perUnitReturnCharge(b.line, b.invoice.issued_date, actualReturnDate, actualReturnYmd);
+        const ca = perUnitReturnCharge(a.line, a.invoice.issued_date, actualReturnDate, actualReturnYmd, onlyDaysUsed);
+        const cb = perUnitReturnCharge(b.line, b.invoice.issued_date, actualReturnDate, actualReturnYmd, onlyDaysUsed);
         if (ca !== cb) return ca - cb;
         const da = new Date(a.invoice.issued_date || 0).getTime();
         const db = new Date(b.invoice.issued_date || 0).getTime();
@@ -745,6 +750,7 @@ const buildBillLines = (inv, dryRet) => {
         out_after: Math.max(0, outBefore - returnedNow),
         late_fee: r ? round2(r.line_late_fee) : 0,
         extra_days_fee: r ? round2(r.line_rental_days_fee) : 0,
+        early_credit: r ? round2(r.line_early_credit) : 0,
         extra_daily_rate: round2(l.locked_extra_daily_rate || 0),
       };
     });
@@ -927,6 +933,8 @@ export const previewSettlement = async (
     }
   }
 
+  const onlyDaysUsed = (await getRentalDaySettings(models).catch(() => null))?.only_days_used === true;
+
   // Place returns according to splitRule
   const { placedByInvoice, hasSplittableEquipment } = placeReturnsAcrossBills({
     returns: returnsInput,
@@ -934,6 +942,7 @@ export const previewSettlement = async (
     splitRule,
     actualReturnDate,
     actualReturnYmd,
+    onlyDaysUsed,
   });
 
   // Run dry-run return math per bill
@@ -962,12 +971,13 @@ export const previewSettlement = async (
         validatedDateReason: validatedReturnDateReason,
         preloadedInvoice: inv,
         preloadedTotalPaid: paidMap.get(invId) || 0,
+        onlyDaysUsed,
       },
     );
     dryReturnByInvoice.set(invId, res);
     chosenTotalLateFees = round2(chosenTotalLateFees + res.totalLateFees);
     chosenTotalExtraDays = round2(chosenTotalExtraDays + res.rentalDaysAdded);
-    chosenTotalAllExtra = round2(chosenTotalAllExtra + res.totalExtraCharges);
+    chosenTotalAllExtra = round2(chosenTotalAllExtra + res.totalExtraCharges - res.earlyCredit);
   }
 
   // Compute cheaper_for_customer alternative if oldest_first and splittable
@@ -980,6 +990,7 @@ export const previewSettlement = async (
       splitRule: altRule,
       actualReturnDate,
       actualReturnYmd,
+      onlyDaysUsed,
     });
     let altLateFees = 0;
     let altExtraDays = 0;
@@ -1002,11 +1013,12 @@ export const previewSettlement = async (
           returnDaysBack,
           preloadedInvoice: inv,
           preloadedTotalPaid: paidMap.get(invId) || 0,
+          onlyDaysUsed,
         },
       );
       altLateFees = round2(altLateFees + res.totalLateFees);
       altExtraDays = round2(altExtraDays + res.rentalDaysAdded);
-      altAllExtra = round2(altAllExtra + res.totalExtraCharges);
+      altAllExtra = round2(altAllExtra + res.totalExtraCharges - res.earlyCredit);
     }
     if (splitRule === "oldest_first") {
       const saving = round2(chosenTotalAllExtra - altAllExtra);
@@ -1185,6 +1197,9 @@ export const previewSettlement = async (
     const afterBalance = round2(Math.max(0, w.afterLiveTotal - afterPaid));
     const lateFeeAdded = w.dryRet ? w.dryRet.totalLateFees : 0;
     const rentalDaysAdded = w.dryRet ? w.dryRet.rentalDaysAdded : 0;
+    const earlyCredit = w.dryRet ? w.dryRet.earlyCredit : 0;
+    // More was paid than the bill now costs: this goes back to the customer before the bill closes.
+    const giveBack = round2(Math.max(0, afterPaid - w.afterLiveTotal));
     const returnedQty = w.dryRet ? w.dryRet.totalReturnedQty : 0;
     const damagedQty = w.dryRet ? w.dryRet.totalDamagedQty : 0;
     const changed =
@@ -1219,6 +1234,7 @@ export const previewSettlement = async (
         amount_paid: afterPaid,
         discount_amount: round2(w.beforeDiscount + w.discountAdded),
         balance: afterBalance,
+        give_back: giveBack,
         machines_out_count: w.afterMachines.totalOut,
         machines_out_by_type: w.afterMachines.byType,
       },
@@ -1227,6 +1243,7 @@ export const previewSettlement = async (
         damaged_qty: damagedQty,
         late_fee_added: lateFeeAdded,
         rental_days_added: rentalDaysAdded,
+        early_credit: earlyCredit,
         late_fee_difference: w.dryRet ? w.dryRet.lateFeeDifference : 0,
         rental_days_difference: w.dryRet ? w.dryRet.rentalDaysDifference : 0,
         payment_applied: w.paymentApplied,
@@ -1238,7 +1255,7 @@ export const previewSettlement = async (
       lines: buildBillLines(w.inv, w.dryRet),
       stamps: {
         paid_off: afterBalance <= BALANCE_TOLERANCE,
-        ready_to_close: afterBalance <= BALANCE_TOLERANCE && w.afterMachines.totalOut === 0,
+        ready_to_close: afterBalance <= BALANCE_TOLERANCE && giveBack <= BALANCE_TOLERANCE && w.afterMachines.totalOut === 0,
       },
     };
   });
@@ -1256,6 +1273,8 @@ export const previewSettlement = async (
     leftover_mode: leftoverMode,
     total_late_fees: chosenTotalLateFees,
     total_extra_days: chosenTotalExtraDays,
+    total_early_credit: fromCents(billsOut.reduce((s, b) => s + toCents(b.changes.early_credit), 0)),
+    give_back: fromCents(billsOut.reduce((s, b) => s + toCents(b.after.give_back), 0)),
     total_discount: fromCents(billsOut.reduce((s, b) => s + toCents(b.changes.discount_added), 0)),
     affected_bills_count: billsOut.filter((b) => b.changed).length,
   };
@@ -1271,7 +1290,7 @@ export const previewSettlement = async (
     payments: normalizedPayments.map((p) => [p.amount, p.method, p.payment_ymd]),
     returns_placed: billsOut.map((b) => [
       b.invoice_id,
-      b.changes.lines.map((l) => [l.line_id, l.good_qty, l.defective_qty, l.line_late_fee, l.line_rental_days_fee]),
+      b.changes.lines.map((l) => [l.line_id, l.good_qty, l.defective_qty, l.line_late_fee, l.line_rental_days_fee, l.line_early_credit]),
     ]),
     discounts: billsOut.map((b) => [b.invoice_id, b.changes.discount_added]),
     bill_amounts: billsOut.map((b) => [b.invoice_id, b.changes.payment_applied]),
@@ -1689,6 +1708,7 @@ export const saveSettlement = async (models, customerId, payload = {}, userId, {
             returned_qty: b.changes.returned_qty,
             late_fee_added: b.changes.late_fee_added,
             rental_days_added: b.changes.rental_days_added,
+            early_credit: b.changes.early_credit,
             payment_applied: b.changes.payment_applied,
             discount_added: b.changes.discount_added,
             balance_after: b.after.balance,
@@ -1714,6 +1734,7 @@ export const saveSettlement = async (models, customerId, payload = {}, userId, {
             actual_return_date: actualReturnYmd,
             late_fee_difference: changedBills.reduce((s, b) => s + (b.changes.late_fee_difference || 0), 0),
             rental_days_difference: changedBills.reduce((s, b) => s + (b.changes.rental_days_difference || 0), 0),
+            ...(preview.totals.total_early_credit > 0 ? { early_credit: preview.totals.total_early_credit } : {}),
             reason_key: validatedReturnDateReason?.key || null,
             reason_note: validatedReturnDateReason?.note || null,
             reason_label_en: validatedReturnDateReason?.label_en || null,

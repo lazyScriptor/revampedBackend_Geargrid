@@ -40,6 +40,25 @@ export const chargeableLateDays = (line, actual) => {
   return Math.max(0, lateDays(line.expected_return_date, actual) - insidePeriod);
 };
 /**
+ * A machine back before its return date, in a shop that charges only the days used: what comes off
+ * each unit. The price is worked out again for the days it was really out, so a first price that
+ * covers a period (Rs. 600 for 3 days) stays whole. Days are counted as for a line with no return
+ * date (past 24 hours plus the grace is the next day) and are never more than the days agreed.
+ */
+export const earlyReturnCredit = (line, outAt, returnAt, returnYmd) => {
+  const none = { agreed_days: 0, used_days: 0, credit: 0 };
+  if (isOpenEndedLine(line)) return none;
+  const agreed = contractDays(line);
+  // A bare past day is read as midnight UTC: no time is known, so count by the calendar.
+  const back = new Date(returnAt).getTime();
+  const timed = Number.isFinite(back) && back % DAY_MS !== 0;
+  const out = timed ? elapsedRentalDays(outAt, returnAt, graceMinutesOf(line)) : Math.max(1, wholeDaysBetween(line.borrow_date, returnYmd));
+  const used = Math.min(agreed, out);
+  const rate = { base: line.locked_base_price, minDays: line.locked_minimum_days, rate: line.locked_extra_daily_rate, qty: 1 };
+  const credit = periodCharge({ ...rate, days: agreed }) - periodCharge({ ...rate, days: used });
+  return { agreed_days: agreed, used_days: used, credit: Math.max(0, Math.round(credit * 100) / 100) };
+};
+/**
  * A line has a due date only when return tracking is on (`track_overdue` true/1). A line saved
  * without one keeps `expected_return_date = borrow_date` only because the column is required, so that
  * stored date must never be shown or compared as a due date. Missing field = tracked (column default).
@@ -85,6 +104,13 @@ export const lineOutMoment = (line, issuedAt) => {
   const issued = issuedAt ? new Date(issuedAt) : null;
   if (!issued || Number.isNaN(issued.getTime())) return new Date(`${day}T00:00:00+05:30`);
   return dayInShopTz(issued) === day ? issued : new Date(`${day}T${clockInShopTz(issued)}+05:30`);
+};
+
+/** When a machine came back: the time sent with it, never later than now (shop clocks drift). */
+export const returnMoment = (sent, fallback, now = new Date()) => {
+  const at = sent ? new Date(sent) : null;
+  if (!at || Number.isNaN(at.getTime())) return fallback;
+  return at.getTime() > now.getTime() ? now : at;
 };
 
 /** Longest return grace a shop can set (minutes). */

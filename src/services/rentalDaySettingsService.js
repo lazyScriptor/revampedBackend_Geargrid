@@ -21,8 +21,10 @@ export const normalizeGraceMinutes = (v) => {
   return n;
 };
 
-const shape = (graceMinutes) => ({
+const shape = (graceMinutes, onlyDaysUsed = false) => ({
   grace_minutes: graceMinutes,
+  // A machine back before its return date: charge only the days used (off = all the agreed days).
+  only_days_used: onlyDaysUsed === true,
   day_hours: 24,
   // What the console shows: a day is 24 hours plus the grace.
   day_length_minutes: 24 * 60 + graceMinutes,
@@ -31,21 +33,25 @@ const shape = (graceMinutes) => ({
 /** The shop's setting (always a valid number; anything unreadable counts as 0). */
 export const getRentalDaySettings = async (models) => {
   const config = models?.TenantConfig?.findOne ? await models.TenantConfig.findOne() : null;
-  const raw = parseJsonField(config?.custom_settings, {})?.rental_day;
-  return shape(normalizeGraceMinutes(parseJsonField(raw, {})?.grace_minutes) ?? 0);
+  const saved = parseJsonField(parseJsonField(config?.custom_settings, {})?.rental_day, {});
+  return shape(normalizeGraceMinutes(saved?.grace_minutes) ?? 0, saved?.only_days_used);
 };
 
-/** Save the grace (super admin). Merges into custom_settings, leaving every other setting alone. */
+/** Save the grace and/or the early-return rule (super admin). Merges into custom_settings, leaving every other setting alone. */
 export const saveRentalDaySettings = async (models, input = {}) => {
+  const changesRule = typeof input.only_days_used === "boolean";
   const grace = normalizeGraceMinutes(input.grace_minutes);
-  if (grace === null) {
+  if (grace === null && !(changesRule && input.grace_minutes === undefined)) {
     throw new AppError(`grace_minutes must be a whole number of minutes from 0 to ${MAX_DAY_GRACE_MINUTES}.`, 400);
   }
   let config = await models.TenantConfig.findOne();
   if (!config) config = await models.TenantConfig.create({ business_display_name: "My Rental Co", custom_settings: {} });
   const custom = parseJsonField(config.custom_settings, {});
-  await config.update({ custom_settings: { ...custom, rental_day: { ...parseJsonField(custom.rental_day, {}), grace_minutes: grace } } });
-  return shape(grace);
+  const next = { ...parseJsonField(custom.rental_day, {}) };
+  if (grace !== null) next.grace_minutes = grace;
+  if (changesRule) next.only_days_used = input.only_days_used;
+  await config.update({ custom_settings: { ...custom, rental_day: next } });
+  return shape(normalizeGraceMinutes(next.grace_minutes) ?? 0, next.only_days_used);
 };
 
 const modelsOfTenant = async (tenantId) => {

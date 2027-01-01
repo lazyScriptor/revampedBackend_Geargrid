@@ -82,8 +82,8 @@ export const resolveIssuedDate = (value, now = new Date()) => {
 };
 
 // Rental day maths lives in utils/rentalDays.js (re-exported here for existing callers).
-import { chargeableLateDays, dayInShopTz, hasDueDate, isOpenEndedLine, lineOutMoment, openEndedExtraDays, periodCharge, shopMoment, wholeDaysBetween } from "../utils/rentalDays.js";
-export { wholeDaysBetween, lateDays, isOpenEndedLine, lineOutMoment, elapsedRentalDays, openEndedExtraDays, periodCharge, chargeableLateDays, contractDays } from "../utils/rentalDays.js";
+import { chargeableLateDays, dayInShopTz, earlyReturnCredit, hasDueDate, isOpenEndedLine, lineOutMoment, openEndedExtraDays, periodCharge, returnMoment, shopMoment, wholeDaysBetween } from "../utils/rentalDays.js";
+export { wholeDaysBetween, lateDays, isOpenEndedLine, lineOutMoment, elapsedRentalDays, openEndedExtraDays, periodCharge, chargeableLateDays, contractDays, earlyReturnCredit } from "../utils/rentalDays.js";
 
 const maybeRecordActivity = async (models, event, opts) => {
   if (models?.ActivityEvent?.create) {
@@ -968,6 +968,10 @@ export const getInvoiceById = async (models, invoiceId) => {
 };
 
 // --- 4. CONTINUOUS RETURN ENGINE (Partial Return Logic Upgraded) ---
+/** What the rental itself costs after its discount (transport, hardware and sold goods left out). */
+const rentLeft = (invoice) =>
+  Math.max(0, Number(invoice.total_amount || 0) - Number(invoice.transport_fee || 0) - Number(invoice.hardware_total || 0) - Number(invoice.sale_total || 0));
+
 /**
  * Per-bill return execution (refactored from processReturn for reuse by Customer Settlement).
  * Supports `transaction` and `dryRun`: when `dryRun` is true, performs zero writes and computes
@@ -991,6 +995,7 @@ export const executeReturnOnInvoice = async (
     skipActivities = false,
     preloadedInvoice = null,
     preloadedTotalPaid = null,
+    onlyDaysUsed: passedOnlyDaysUsed = null,
   } = {},
 ) => {
   const {
@@ -1030,6 +1035,13 @@ export const executeReturnOnInvoice = async (
   // Days out on lines with no return date are the rental itself, so they also go into the
   // subtotal. Only late days past a set due date are a late fee (outside the subtotal).
   let rentalDaysAdded = 0;
+  // Back before the return date, in a shop that charges only the days used: this comes off the rental.
+  const onlyDaysUsed = passedOnlyDaysUsed ?? (await getRentalDaySettings(models).catch(() => null))?.only_days_used === true;
+  let earlyCredit = 0;
+  let nowEarlyCredit = 0;
+  let maxUnusedDays = 0;
+  // Never more than the rental itself costs after its discount: transport and goods are not touched.
+  let creditLeft = rentLeft(invoice);
 
   const lineResults = [];
   const updatedLineOverrides = new Map();
@@ -1077,7 +1089,7 @@ export const executeReturnOnInvoice = async (
       line.track_overdue !== false && returnData.track_overdue !== false;
 
     const lineReturnYmd = returnData.actual_return_date || actualReturnYmd;
-    const lineReturnAt = returnData.actual_return_at || actualReturnDate;
+    const lineReturnAt = returnMoment(returnData.actual_return_at, actualReturnDate, now);
 
     // A line dispatched with no return date was priced for 1 day. Its real rental length is only
     // known now, so every day out beyond what the price already covers is billed here.
@@ -1122,6 +1134,19 @@ export const executeReturnOnInvoice = async (
     }
     const nowLineLateFee = openEnded ? 0 : nowLineExtra;
 
+    let lineEarly = 0;
+    let early = null;
+    if (onlyDaysUsed && !openEnded && extraDays === 0) {
+      const outAt = lineOutMoment(line, invoice.issued_date);
+      early = earlyReturnCredit(line, outAt, lineReturnAt, lineReturnYmd);
+      const most = Math.min(creditLeft, Math.max(0, Number(line.line_total_amount) || 0));
+      lineEarly = Math.round(Math.min(early.credit * totalReturnedNow, most) * 100) / 100;
+      creditLeft -= lineEarly;
+      earlyCredit += lineEarly;
+      nowEarlyCredit += Math.min(earlyReturnCredit(line, outAt, now, todayYmd).credit * totalReturnedNow, most);
+      if (lineEarly > 0) maxUnusedDays = Math.max(maxUnusedDays, early.agreed_days - early.used_days);
+    }
+
     // 4. Update the Line Item Stats cumulatively
     const newGoodTotal = (line.good_returned_qty || 0) + goodQty;
     const newBadTotal = (line.defective_returned_qty || 0) + badQty;
@@ -1136,7 +1161,7 @@ export const executeReturnOnInvoice = async (
     const updatedTrackOverdue =
       returnData.track_overdue === false ? false : line.track_overdue;
 
-    const newLineTotalAmount = Number(line.line_total_amount) + lineExtra;
+    const newLineTotalAmount = Math.round((Number(line.line_total_amount) + lineExtra - lineEarly) * 100) / 100;
 
     updatedLineOverrides.set(Number(line.line_id), {
       good_returned_qty: newGoodTotal,
@@ -1157,6 +1182,9 @@ export const executeReturnOnInvoice = async (
       line_late_fee: Math.round(lineLateFee * 100) / 100,
       line_rental_days_fee: Math.round(lineRentalDays * 100) / 100,
       now_line_late_fee: Math.round(nowLineLateFee * 100) / 100,
+      line_early_credit: lineEarly,
+      agreed_days: early?.agreed_days ?? null,
+      used_days: early?.used_days ?? null,
       line_status: newLineStatus,
       remaining_before: remainingToReturn,
       remaining_after: remainingToReturn - totalReturnedNow,
@@ -1213,8 +1241,9 @@ export const executeReturnOnInvoice = async (
   // 5. Settle Finance and Master Invoice Status
   // Everything billed at this handover for days past the paid period: late fees + rental days.
   const totalExtraCharges = totalLateFees + rentalDaysAdded;
-  const newGrandTotal = Number(invoice.total_amount) + totalExtraCharges;
-  const newSubTotal = Number(invoice.sub_total || 0) + rentalDaysAdded;
+  earlyCredit = Math.round(earlyCredit * 100) / 100;
+  const newGrandTotal = Math.round((Number(invoice.total_amount) + totalExtraCharges - earlyCredit) * 100) / 100;
+  const newSubTotal = Math.round((Number(invoice.sub_total || 0) + rentalDaysAdded - earlyCredit) * 100) / 100;
 
   if (!dryRun && !skipPayment && final_payment_amount > 0) {
     await models.Payment.create(
@@ -1290,7 +1319,7 @@ export const executeReturnOnInvoice = async (
         total_amount: newGrandTotal,
         sub_total: newSubTotal,
         // Rental days billed on return are part of the rental, so rental_total moves with sub_total.
-        rental_total: Math.round((Number(invoice.rental_total || 0) + rentalDaysAdded) * 100) / 100,
+        rental_total: Math.round(Math.max(0, Number(invoice.rental_total || 0) + rentalDaysAdded - earlyCredit) * 100) / 100,
         status: finalStatus,
         id_card_status: shouldReleaseId ? 0 : invoice.id_card_status,
         ...(shouldReleaseId ? { document_returned_at: now } : {}),
@@ -1318,9 +1347,10 @@ export const executeReturnOnInvoice = async (
         actor_user_id: userId,
         event_category: "SETTLEMENT",
         event_action: "RETURN_PROCESSED",
-        comments: `Handover processed. Late fees: Rs.${totalLateFees}.${rentalDaysAdded > 0 ? ` Extra rental days: Rs.${rentalDaysAdded}.` : ""} Status: ${finalStatus}.`,
+        comments: `Handover processed. Late fees: Rs.${totalLateFees}.${rentalDaysAdded > 0 ? ` Extra rental days: Rs.${rentalDaysAdded}.` : ""}${earlyCredit > 0 ? ` Back early: Rs.${earlyCredit} taken off.` : ""} Status: ${finalStatus}.`,
         state_payload: {
           lines_returned,
+          ...(earlyCredit > 0 ? { early_credit: earlyCredit } : {}),
           ...(settlementId ? { settlement_id: settlementId } : {}),
         },
       },
@@ -1332,7 +1362,8 @@ export const executeReturnOnInvoice = async (
   }
 
   const lateFeeDifference = Math.round((nowLateFees - totalLateFees) * 100) / 100;
-  const rentalDaysDifference = Math.round((nowRentalDays - rentalDaysAdded) * 100) / 100;
+  // How much less is charged than if it came back today (fewer extra days, or more unused ones).
+  const rentalDaysDifference = Math.round((nowRentalDays - rentalDaysAdded + earlyCredit - nowEarlyCredit) * 100) / 100;
   const returnAmount = Number(final_payment_amount || 0) + Number(totalExtraCharges || 0);
 
   if (!dryRun && !skipActivities) {
@@ -1353,6 +1384,7 @@ export const executeReturnOnInvoice = async (
           extra_days: maxExtraDays,
           late_fees: totalLateFees,
           rental_days_amount: rentalDaysAdded,
+          ...(earlyCredit > 0 ? { early_credit: earlyCredit, unused_days: maxUnusedDays } : {}),
           final_status: finalStatus,
         },
       },
@@ -1382,6 +1414,7 @@ export const executeReturnOnInvoice = async (
             rental_days_difference: rentalDaysDifference,
             now_rental_days: nowRentalDays,
             actual_rental_days: rentalDaysAdded,
+            ...(earlyCredit > 0 ? { early_credit: earlyCredit } : {}),
             reason_key: validatedDateReason?.key || null,
             reason_note: validatedDateReason?.note || null,
             reason_label_en: validatedDateReason?.label_en || null,
@@ -1401,6 +1434,7 @@ export const executeReturnOnInvoice = async (
     rentalDaysAdded: Math.round(Number(rentalDaysAdded || 0) * 100) / 100,
     nowRentalDays: Math.round(Number(nowRentalDays || 0) * 100) / 100,
     totalExtraCharges: Math.round(Number(totalExtraCharges || 0) * 100) / 100,
+    earlyCredit,
     newGrandTotal: Math.round(newGrandTotal * 100) / 100,
     newSubTotal: Math.round(newSubTotal * 100) / 100,
     afterAccruedCharges,
@@ -1509,6 +1543,11 @@ export const previewReturn = async (models, invoiceId, payload = {}) => {
   let nowLateFees = 0;
   let actualRentalDays = 0;
   let nowRentalDays = 0;
+  const onlyDaysUsed = (await getRentalDaySettings(models).catch(() => null))?.only_days_used === true;
+  let earlyCredit = 0;
+  let nowEarlyCredit = 0;
+  let creditLeft = rentLeft(invoice);
+  const earlyLines = [];
 
   for (const r of linesReturned) {
     const line = linesMap.get(Number(r.line_id));
@@ -1519,7 +1558,7 @@ export const previewReturn = async (models, invoiceId, payload = {}) => {
     const overdueEnabled = line.track_overdue !== false && r.track_overdue !== false;
     const openEnded = isOpenEndedLine(line);
     const extraDays = openEnded
-      ? openEndedExtraDays(line, lineOutMoment(line, invoice.issued_date), r.actual_return_at || actualReturnDate)
+      ? openEndedExtraDays(line, lineOutMoment(line, invoice.issued_date), returnMoment(r.actual_return_at, actualReturnDate, now))
       : overdueEnabled
         ? chargeableLateDays(line, r.actual_return_date || actualReturnYmd)
         : 0;
@@ -1540,10 +1579,20 @@ export const previewReturn = async (models, invoiceId, payload = {}) => {
       if (openEnded) nowRentalDays += amt;
       else nowLateFees += amt;
     }
+    if (onlyDaysUsed && !openEnded) {
+      const outAt = lineOutMoment(line, invoice.issued_date);
+      const early = earlyReturnCredit(line, outAt, returnMoment(r.actual_return_at, actualReturnDate, now), r.actual_return_date || actualReturnYmd);
+      const most = Math.min(creditLeft, Math.max(0, Number(line.line_total_amount) || 0));
+      const credit = Math.round(Math.min(early.credit * totalReturnedNow, most) * 100) / 100;
+      creditLeft -= credit;
+      earlyCredit += credit;
+      nowEarlyCredit += Math.min(earlyReturnCredit(line, outAt, now, todayYmd).credit * totalReturnedNow, most);
+      earlyLines.push({ line_id: Number(line.line_id), agreed_days: early.agreed_days, used_days: early.used_days, credit });
+    }
   }
 
   const late_fee_difference = Math.round((nowLateFees - actualLateFees) * 100) / 100;
-  const rental_days_difference = Math.round((nowRentalDays - actualRentalDays) * 100) / 100;
+  const rental_days_difference = Math.round((nowRentalDays - actualRentalDays + earlyCredit - nowEarlyCredit) * 100) / 100;
   return {
     actual_return_date: actualReturnYmd,
     days_back: daysBack,
@@ -1552,6 +1601,8 @@ export const previewReturn = async (models, invoiceId, payload = {}) => {
     late_fee_difference,
     actual_rental_days: Math.round(actualRentalDays * 100) / 100,
     now_rental_days: Math.round(nowRentalDays * 100) / 100,
+    early_credit: Math.round(earlyCredit * 100) / 100,
+    early_lines: earlyLines,
     rental_days_difference,
   };
 };
@@ -1667,8 +1718,10 @@ export const addContinuousPayment = async (
   }
 
   let refundReason = null;
-  if (is_refund && payload.reason) {
-    refundReason = await validateReason(models, "refund", payload.reason);
+  // The app sends it as `refund_reason`; older callers as `reason`.
+  const sentReason = payload.reason || payload.refund_reason;
+  if (is_refund && sentReason) {
+    refundReason = await validateReason(models, "refund", sentReason);
   }
 
   const { payment, customerId } = await models.sequelize.transaction(async (t) => {

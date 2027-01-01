@@ -216,9 +216,11 @@ export const buildEventSentence = (type, { invoice_id, amount, data = {}, custom
       const extra = Number(data?.extra_days || 0);
       const lateText = joinParts([late > 0 ? `${late} day(s) late` : "", extra > 0 ? `${extra} extra day(s)` : ""]);
       const dmgText = dmg > 0 ? `${dmg} damaged` : "";
+      const off = Number(data?.early_credit || 0);
+      const early = Number(data?.unused_days || 0);
       return {
-        en: joinParts([qtyText, inv, lateText, dmgText, staff]),
-        si: joinParts([qty > 0 ? `උපකරණ ${qty}ක් ආපසු ලැබුණි` : "ආපසු භාරගැනීම", inv, late > 0 ? `දින ${late}ක් ප්‍රමාදයි` : "", extra > 0 ? `අමතර දින ${extra}ක්` : "", dmg > 0 ? `හානි ${dmg}` : "", staff]),
+        en: joinParts([qtyText, inv, lateText, off > 0 ? `${early} day(s) early, Rs ${formatLkr(off)} taken off` : "", dmgText, staff]),
+        si: joinParts([qty > 0 ? `උපකරණ ${qty}ක් ආපසු ලැබුණි` : "ආපසු භාරගැනීම", inv, late > 0 ? `දින ${late}ක් ප්‍රමාදයි` : "", extra > 0 ? `අමතර දින ${extra}ක්` : "", off > 0 ? `දවස් ${early}ක් කලින් ගෙනාවා, Rs ${formatLkr(off)} අඩු කළා` : "", dmg > 0 ? `හානි ${dmg}` : "", staff]),
       };
     }
     case "backdated_return": {
@@ -231,15 +233,17 @@ export const buildEventSentence = (type, { invoice_id, amount, data = {}, custom
             ? `late fee Rs ${formatLkr(Math.abs(diff))} more`
             : "";
       const rdiff = Number(data?.rental_days_difference || 0);
+      // Unused days coming off are rent, not "extra days".
+      const [rent, rentSi] = Number(data?.early_credit || 0) > 0 ? ["rent", "කුලිය"] : ["extra days", "අමතර දින ගාස්තුව"];
       const rdiffText =
         rdiff > 0
-          ? `extra days Rs ${formatLkr(rdiff)} less`
+          ? `${rent} Rs ${formatLkr(rdiff)} less`
           : rdiff < 0
-            ? `extra days Rs ${formatLkr(Math.abs(rdiff))} more`
+            ? `${rent} Rs ${formatLkr(Math.abs(rdiff))} more`
             : "";
       return {
         en: joinParts([`Return dated ${days} day(s) back`, diffText, rdiffText, inv, reason, staff]),
-        si: joinParts([`දින ${days}කට පෙර ආපසු භාරගැනීම`, diff > 0 ? `ප්‍රමාද ගාස්තුව Rs ${formatLkr(diff)} අඩුයි` : "", rdiff > 0 ? `අමතර දින ගාස්තුව Rs ${formatLkr(rdiff)} අඩුයි` : "", inv, reasonSi, staff]),
+        si: joinParts([`දින ${days}කට පෙර ආපසු භාරගැනීම`, diff > 0 ? `ප්‍රමාද ගාස්තුව Rs ${formatLkr(diff)} අඩුයි` : "", rdiff > 0 ? `${rentSi} Rs ${formatLkr(rdiff)} අඩුයි` : "", inv, reasonSi, staff]),
       };
     }
     case "payment_voided":
