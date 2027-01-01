@@ -200,13 +200,39 @@ const buildDefaultFilters = (tenantTz) => ({
   warehouseId: null,
 });
 
+/**
+ * The dashboard set for this person's role (DASHBOARD_TEMPLATES): its cards are the only ones they
+ * have, also under "customise". Null = every card: an admin, or any role without one.
+ */
+const roleDashboard = async (models, userId) => {
+  const user = await models.User.findByPk(userId, {
+    attributes: ["user_id"],
+    include: [{ model: models.Role, attributes: ["role_id", "hierarchy_level", "is_active"], through: { attributes: [] } }],
+  });
+  const roles = (user?.Roles ?? []).filter((r) => r.is_active !== false);
+  if (!roles.length || roles.some((r) => Number(r.hierarchy_level) >= 100)) return null;
+  const templates = await models.DashboardTemplate.findAll({
+    where: { role_id: roles.map((r) => r.role_id), is_active: true },
+    order: [["template_id", "DESC"]],
+  });
+  const layouts = roles.map((r) => templates.find((t) => t.role_id === r.role_id)?.layout_json);
+  if (!layouts.every((l) => Array.isArray(l) && l.length)) return null;
+  const cards = new Map();
+  for (const item of layouts.flat()) if (!cards.has(item.i)) cards.set(item.i, item);
+  return [...cards.values()];
+};
+
 // ============================================================================
-// 1. DASHBOARD CONFIG — effective layout for a user (preference > role template > default)
+// 1. DASHBOARD CONFIG — effective layout for a user (their own > their role's > default)
 // ============================================================================
 export const getConfig = async (models, userId, tenantTz) => {
   const defaults = buildDefaultFilters(tenantTz);
-  const widgetCatalog = await cardsInPlan(models);
-  const pref = await models.UserDashboardPreference.findOne({ where: { user_id: userId } });
+  const [planCards, roleLayout, pref] = await Promise.all([
+    cardsInPlan(models),
+    roleDashboard(models, userId),
+    models.UserDashboardPreference.findOne({ where: { user_id: userId } }),
+  ]);
+  const widgetCatalog = roleLayout ? planCards.filter((c) => roleLayout.some((l) => l.i === c.widget_key)) : planCards;
 
   if (stillUseful(pref?.custom_layout_json, widgetCatalog)) {
     return {
@@ -217,49 +243,11 @@ export const getConfig = async (models, userId, tenantTz) => {
     };
   }
 
-  // Fallback: find any active template for the user's roles (handled by controller passing roleId)
   return {
-    layout: startLayout(widgetCatalog),
-    savedFilters: defaults,
+    layout: roleLayout ?? startLayout(widgetCatalog),
+    savedFilters: pref?.saved_filters_json || defaults,
     widgetCatalog,
-    source: "default",
-  };
-};
-
-export const getConfigForRole = async (models, userId, roleId, tenantTz) => {
-  const defaults = buildDefaultFilters(tenantTz);
-  const widgetCatalog = await cardsInPlan(models);
-  const pref = await models.UserDashboardPreference.findOne({ where: { user_id: userId } });
-
-  if (stillUseful(pref?.custom_layout_json, widgetCatalog)) {
-    return {
-      layout: pref.custom_layout_json,
-      savedFilters: pref.saved_filters_json || defaults,
-      widgetCatalog,
-      source: "user",
-    };
-  }
-
-  if (roleId) {
-    const template = await models.DashboardTemplate.findOne({
-      where: { role_id: roleId, is_active: true },
-    });
-    if (stillUseful(template?.layout_json, widgetCatalog)) {
-      return {
-        layout: template.layout_json,
-        savedFilters: defaults,
-        widgetCatalog,
-        source: "role_template",
-        template_id: template.template_id,
-      };
-    }
-  }
-
-  return {
-    layout: startLayout(widgetCatalog),
-    savedFilters: defaults,
-    widgetCatalog,
-    source: "default",
+    source: roleLayout ? "role_template" : "default",
   };
 };
 

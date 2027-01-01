@@ -18,6 +18,7 @@ import { createNotification } from "../../src/services/notificationService.js";
 let pref = null;
 const models = {
   sequelize: { config: { database: "shop" } },
+  User: { findByPk: async () => null },
   UserDashboardPreference: { findOne: async () => pref },
   Invoice: { count: async () => 2 },
   Notification: { create: vi.fn(async (row) => row) },
