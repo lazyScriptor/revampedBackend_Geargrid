@@ -56,7 +56,7 @@ export const FEATURE_GROUPS = [
   { key: "data", features: [
     { key: "data.imports" }, { key: "data.add_machines" }, { key: "data.equipment_sheet" }, { key: "data.exports" },
   ] },
-  { key: "admin", features: [{ key: "admin.roles" }, { key: "settings.bill" }, { key: "settings.festive" }] },
+  { key: "admin", features: [{ key: "admin.roles" }, { key: "settings.bill" }, { key: "settings.festive" }, { key: "settings.gee" }] },
   { key: "retail", features: [{ key: "retail" }] },
   // The header button where a shop asks GearGrid for help. Answers cost monthly credits.
   { key: "help", features: [{ key: "ask_geargrid" }] },
