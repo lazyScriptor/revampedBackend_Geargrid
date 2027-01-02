@@ -32,7 +32,7 @@ const sendInquiryEmail = async ({ name, email, company, phone, message, inquiry_
     });
     await transporter.sendMail({
       from: `"GearGrid Contact" <${process.env.EMAIL_USER}>`,
-      to: process.env.CONTACT_INBOX || "contact@geargrid.live",
+      to: process.env.CONTACT_INBOX || "geargridrental@gmail.com",
       replyTo: email,
       subject: `New ${inquiry_type} inquiry from ${name} (${company || "no company"})`,
       text: [
